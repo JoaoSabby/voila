@@ -1,2 +1,2 @@
-# voila
+# Voilà 
 Monitor pipeline progress
