@@ -9,7 +9,7 @@
   const dur = (s) => s < 60 ? `${s.toFixed(1).replace(".", ",")} s` : clock(s);
   const int = (n) => Number(n).toLocaleString("pt-BR");
   const dec = (v) => Number(v).toLocaleString("pt-BR", {minimumFractionDigits: 1, maximumFractionDigits: 1});
-  const sql1 = (q) => hljs.highlight(q.replace(/\s+/g, " "), {language: "sql"}).value;
+  const sql1 = (q) => hljs.highlight(String(q).replace(/\s+/g, " "), {language: "sql"}).value;
   const firstLine = (t) => String(t ?? "").split("\n")[0];
 
   // Icones (tracos no estilo Lucide), embutidos
@@ -179,7 +179,7 @@
   function row(o, peakMax){
     let sub = "";
     const last = o.i?.last;
-    if(o.s === "run") sub = `<div class="sub">${last?.SQL ? "SQL " : ""}<b>${esc(last?.SQL ? last.SQL.replace(/\s+/g, " ") : o.i?.block || "")}</b></div>`;
+    if(o.s === "run") sub = `<div class="sub">${last?.SQL ? "SQL " : ""}<b>${esc(last?.SQL ? String(last.SQL).replace(/\s+/g, " ") : o.i?.block || "")}</b></div>`;
     if(o.s === "next") sub = `<div class="sub">entra quando <b>${esc(o.pending[0].OPERATION)}</b> concluir</div>`;
     if(o.s === "wait" && o.pending?.length) sub = `<div class="sub">aguarda <b>${esc(o.pending[0].OPERATION)}</b>${o.pending.length > 1 ? ` e mais ${o.pending.length - 1}` : ""}</div>`;
     if(o.s === "fail") sub = `<div class="sub">${esc(firstLine(errorText(o)))}</div>`;
@@ -262,7 +262,7 @@
       `<text class="ax" x="${L}" y="${H - 3}">0 s</text><text class="ax" x="${W - 40}" y="${H - 3}">${Math.round(t.at(-1).time)} s</text></svg>`;
   }
   function returnBlock(o){
-    if(o.s !== "done" || !o.m) return "";
+    if(o.s !== "done" || !o.m || !o.m.format) return "";
     const head = `<h4>Retorno do nó (${esc(o.m.format)} em objects/${esc(o.STEP)}, ${int(o.m.bytes)} bytes)</h4>`;
     if(o.m.format !== "parquet" || histFile) return `<div>${head}<div class="ret"><p>${histFile ? "O retrato guarda só o estado; o retorno fica no store." : "Só o formato parquet é exibido."}</p></div></div>`;
     const key = o.STEP + "|" + o.m.time, cached = objCache[key];
@@ -322,7 +322,7 @@
       const t = kind(r);
       const tx = t === "err" ? esc(firstLine(r.ERROR_MESSAGE)) : t === "sql" ? `<code>${sql1(r.SQL)}</code>` : esc(r.BLOCK ?? r.msg ?? "");
       const lv = t === "err" ? badge("fail", "ERRO") : t === "sql" ? `<span class="badge b-run">${ic("sql")}SQL</span>` : r.LOG_LEVEL === "WARN" ? `<span class="badge b-next">${ic("alert")}AVISO</span>` : `<span class="badge b-wait">${ic("block")}BLOCO</span>`;
-      const full = t === "err" ? `<pre>${esc(r.ERROR_MESSAGE)}</pre>` : t === "sql" ? `<pre>${hljs.highlight(pretty(r.SQL), {language: "sql"}).value}</pre>` : `<pre>${hljs.highlight(JSON.stringify({...r, _t: undefined, _n: undefined}, null, 2), {language: "json"}).value}</pre>`;
+      const full = t === "err" ? `<pre>${esc(r.ERROR_MESSAGE)}</pre>` : t === "sql" ? `<pre>${hljs.highlight(pretty(String(r.SQL)), {language: "sql"}).value}</pre>` : `<pre>${hljs.highlight(JSON.stringify({...r, _t: undefined, _n: undefined}, null, 2), {language: "json"}).value}</pre>`;
       const item = k === opened ? `<div class="item"><div class="item-meta"><b>${esc(r.OPERATION)}</b> ${esc(r.PHASE)} › ${esc(r.STAGE)} · ${esc(r.LOG_TIME)}${r.ROWS != null ? ` · <b>${int(r.ROWS)}</b> linhas` : ""}</div>${full}</div>` : "";
       return `<div class="ln ${t} ${k === opened ? "open" : ""}" data-k="${k}" data-op="${esc(r.OPERATION)}"><i class="bar"></i><span class="tt">${esc(String(r.LOG_TIME ?? "").slice(11, 23))}</span>${lv}` +
         `<span class="op-n">${esc(r.OPERATION)}</span><span class="tx">${tx}</span><span class="rw">${r.ROWS != null ? `${int(r.ROWS)} linhas` : ""}</span>${ic("chev", "ch")}</div>${item}`;
@@ -403,8 +403,13 @@
     let ok = false;
     try {
       const r = await fetch("api/state", {cache: "no-store"});
-      if(r.ok){ S = await r.json(); render(); applyShortcuts(); ok = true; }
+      if(r.ok){ S = await r.json(); ok = true; }
     } catch(e) { ok = false; }
+    // Falha ao desenhar nao e falta de conexao: aparece como erro da tela, com o motivo
+    if(ok){
+      try { render(); applyShortcuts(); }
+      catch(e){ console.error(e); $("state").innerHTML = badge("fail", "ERRO NA TELA"); $("state").title = String(e); }
+    }
     failures = ok ? 0 : failures + 1;
     if(failures >= 3){
       $("state").innerHTML = badge("fail", "SEM CONEXÃO");

@@ -70,13 +70,47 @@ func ReadProcess(store string) (pid int, created int64, err error) {
 	return pid, created, err
 }
 
-// IsProcessAlive diz se o pid ainda existe nesta maquina.
-func IsProcessAlive(pid int) bool {
+// IsProcessAlive diz se o pid ainda existe nesta maquina e e o mesmo processo: com since
+// (inicio do pipeline em milissegundos; zero quando nao se sabe), um processo que nasceu
+// mais de 5 s depois e outro programa que herdou o pid.
+func IsProcessAlive(pid int, since int64) bool {
 	if pid <= 0 {
 		return false
 	}
-	_, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid)))
-	return err == nil
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return false
+	}
+	started, ok := processStart(string(stat))
+	return since <= 0 || !ok || started <= since+5000
+}
+
+// processStart devolve, em milissegundos desde 1970, o inicio do processo: campo 22 do
+// /proc/<pid>/stat (em centesimos de segundo desde o boot) somado ao btime do /proc/stat.
+func processStart(stat string) (int64, bool) {
+	_, after, ok := strings.Cut(stat, ") ")
+	fields := strings.Fields(after)
+	if !ok || len(fields) < 20 {
+		return 0, false
+	}
+	ticks, err := strconv.ParseInt(fields[19], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	var boot int64
+	text, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range strings.Split(string(text), "\n") {
+		if value, found := strings.CutPrefix(line, "btime "); found {
+			boot, err = strconv.ParseInt(value, 10, 64)
+		}
+	}
+	if err != nil || boot == 0 {
+		return 0, false
+	}
+	return boot*1000 + ticks*10, true
 }
 
 // readPiped le um arquivo do targets (separado por "|", com cabecalho "name|...").

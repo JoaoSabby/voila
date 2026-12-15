@@ -44,7 +44,7 @@ func TestStatus(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := status(plan, c.steps, c.pid, c.quiet); got != c.want {
+			if got := status(plan, c.steps, c.pid, 0, c.quiet); got != c.want {
 				t.Fatalf("status %q, esperado %q", got, c.want)
 			}
 		})
@@ -123,7 +123,7 @@ func TestReadDropsPreviousRun(t *testing.T) {
 		"name|value\npid|"+strconv.Itoa(os.Getpid())+"\ncreated|2026-12-15 08:00:00.400\n")
 	write(t, filepath.Join(store, "logger", "pipeline.log"),
 		`{"LOG_TIME":"2026-12-15 07:59:59","OPERATION":"A","BLOCK":"rodada anterior"}`+"\n"+
-			`{"LOG_TIME":"2026-12-15 08:00:00","OPERATION":"A","BLOCK":"esta rodada"}`+"\n")
+			`{"LOG_TIME":"2026-12-15 08:00:02","OPERATION":"A","BLOCK":"esta rodada"}`+"\n")
 	start, _ := source.ParseLogTime("2026-12-15 08:00:00")
 	line := func(at int64) string {
 		return "__AUTOMETRIC__|0.1|1|a|0|" + strconv.FormatInt(at, 10) + "|1|1|1|9|p|__AUTOMETRIC__\n"
@@ -143,5 +143,9 @@ func TestReadDropsPreviousRun(t *testing.T) {
 	}
 	if _, old := got.Telemetry["a"]; old || len(got.Telemetry) != 1 {
 		t.Fatalf("telemetria: %v", got.Telemetry)
+	}
+	// O tempo conta do inicio do processo, antes do primeiro log e da primeira telemetria
+	if got.Started != start+400 {
+		t.Fatalf("inicio %d, esperado %d", got.Started, start+400)
 	}
 }

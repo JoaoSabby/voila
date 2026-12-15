@@ -79,6 +79,10 @@ Sem pipeline em execução, a página mostra a tela de espera e o histórico.
 8. O serviço volta a esperar o próximo plano. Ele para com `voila stop` ou, se o
    `voila.yaml` pedir, depois de `idle_exit_minutes` sem pipeline.
 
+O Voilà roda na mesma máquina do pipeline e com o mesmo fuso horário (`TZ`). Ele confere em
+`/proc` se o processo do pipeline está vivo, e um processo de outra máquina parece encerrado.
+O `LOG_TIME` sem fuso é lido na hora local, e um fuso diferente desloca os tempos da tela.
+
 ## Instalação
 
 Cada release traz o binário do Linux (x86-64) já compilado, com a versão gravada, e o

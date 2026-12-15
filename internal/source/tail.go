@@ -16,6 +16,7 @@ type Tail struct {
 	offset int64
 	rest   []byte
 	lines  [][]byte
+	resets int // quantas vezes o arquivo encolheu e a leitura recomecou
 }
 
 // NewTail cria o leitor de um arquivo, que pode ainda nao existir.
@@ -44,6 +45,7 @@ func (t *Tail) Lines() ([][]byte, error) {
 	}
 	if info.Size() < t.offset {
 		t.offset, t.rest, t.lines = 0, nil, nil
+		t.resets++
 	}
 	if info.Size() == t.offset {
 		return t.lines, nil
