@@ -15,12 +15,18 @@ Cada merge na `main` publica uma versão em
 
 ## Sobre o nome
 
-O nome vem de *Voilà*, canção de Barbara Pravi que representou a França no Festival Eurovisão
-da Canção de 2021. A inspiração é a interpretação da jovem cantora neerlandesa Emma Kok, que
-cantou *Voilà* ao lado de André Rieu e da Johann Strauss Orchestra, no concerto de verão de
-2023 na praça Vrijthof, em Maastricht. Uma voz que surge pequena e cresce até tomar a praça
-inteira: é o que se espera de um monitor, que mostre, com clareza e no momento certo, o
-trabalho acontecendo. *Voilà*: eis aqui.
+O nome vem de [*Voilà*](https://www.lyrics.com/sublyric/163382/Barbara+Pravi/Voil%C3%A0),
+canção de [Barbara Pravi](https://pt.wikipedia.org/wiki/Barbara_Pravi) que representou a França
+no [Festival Eurovisão da Canção de 2021](https://pt.wikipedia.org/wiki/Festival_Eurovis%C3%A3o_da_Can%C3%A7%C3%A3o_2021).
+A inspiração é a interpretação da jovem cantora neerlandesa
+[Emma Kok](https://en.wikipedia.org/wiki/Emma_Kok), que cantou *Voilà* ao lado de
+[André Rieu](https://pt.wikipedia.org/wiki/Andr%C3%A9_Rieu) e da
+[Johann Strauss Orchestra](https://pt.wikipedia.org/wiki/Johann_Strauss_Orchestra), no
+[concerto de verão de 2023](https://www.andrerieu.com/love-is-all-around) na
+[praça Vrijthof](https://en.wikipedia.org/wiki/Vrijthof), em
+[Maastricht](https://pt.wikipedia.org/wiki/Maastricht). Uma voz em que ninguém mais acreditava
+cresce até tomar a praça inteira: é o que se espera de um monitor, que mostre, com clareza e no
+momento certo, o trabalho acontecendo. *Voilà*: eis aqui.
 
 ## Telas
 
