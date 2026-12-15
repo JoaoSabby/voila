@@ -67,15 +67,15 @@ func (m *Monitor) Run(ctx context.Context) error {
 	scan := time.NewTicker(time.Duration(m.cfg.ScanSeconds) * time.Second)
 	defer scan.Stop()
 	idleSince := time.Now()
-	m.scan()
-	m.refresh(time.Now())
+	safely("varredura", m.scan)
+	safely("leitura", func() { m.refresh(time.Now()) })
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
 			// So o relogio mede: a carga dos nucleos e a diferenca entre duas leituras
-			m.refresh(time.Now())
+			safely("leitura", func() { m.refresh(time.Now()) })
 			if m.isBusy() {
 				idleSince = time.Now()
 			}
@@ -84,17 +84,28 @@ func (m *Monitor) Run(ctx context.Context) error {
 				return nil
 			}
 		case <-scan.C:
-			m.scan()
+			safely("varredura", m.scan)
 		case e := <-events:
 			m.follow(watcher, e)
 			// Cada linha de log tambem gera evento: so o plano ou um arquivo novo pedem varredura
 			if isPlan, _ := filepath.Match(filepath.Base(m.cfg.Plan), filepath.Base(e.Name)); isPlan || e.Has(fsnotify.Create) {
-				m.scan()
+				safely("varredura", m.scan)
 			}
 		case err := <-errs:
 			slog.Warn("inotify", "erro", err)
 		}
 	}
+}
+
+// safely roda uma etapa do ciclo; um panico inesperado vira erro no log e o servico segue
+// no ar com o ultimo estado.
+func safely(step string, run func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("falha inesperada", "etapa", step, "erro", r)
+		}
+	}()
+	run()
 }
 
 func (m *Monitor) isBusy() bool {
