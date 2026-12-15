@@ -23,7 +23,14 @@ type Object struct {
 }
 
 // ReadObject le as primeiras limit linhas de um arquivo parquet.
-func ReadObject(path string, limit int) (Object, error) {
+func ReadObject(path string, limit int) (obj Object, err error) {
+	// O parquet-go entra em panico com arquivo corrompido (contagem negativa, fatia fora do
+	// limite): vira erro, como qualquer outra falha de leitura
+	defer func() {
+		if r := recover(); r != nil {
+			obj, err = Object{}, fmt.Errorf("lendo retorno %s: arquivo corrompido: %v", path, r)
+		}
+	}()
 	file, err := os.Open(path)
 	if err != nil {
 		return Object{}, fmt.Errorf("lendo retorno %s: %w", path, err)
@@ -39,7 +46,7 @@ func ReadObject(path string, limit int) (Object, error) {
 	}
 	schema := pf.Schema()
 	leaves := schema.Columns()
-	obj := Object{NumRows: pf.NumRows()}
+	obj = Object{NumRows: pf.NumRows()}
 	types := make([]*format.LogicalType, len(leaves))
 	for k, p := range leaves {
 		obj.Columns = append(obj.Columns, strings.Join(p, "."))
