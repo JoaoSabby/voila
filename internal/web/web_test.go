@@ -28,7 +28,7 @@ func TestHandlerRoutes(t *testing.T) {
 	}{
 		{"/", http.StatusOK, "Voil"},
 		{"/app.js", http.StatusOK, "api/state"},
-		{"/api/state", http.StatusOK, `"voila":"0.1.0"`},
+		{"/api/state", http.StatusOK, `"voila":"dev"`},
 		{"/api/history?file=r1/p.json", http.StatusOK, `"done"`},
 		{"/api/history?file=../etc/passwd", http.StatusBadRequest, ""},
 		{"/api/history?file=r1/x.json", http.StatusNotFound, ""},

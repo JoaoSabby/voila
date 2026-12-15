@@ -3,16 +3,19 @@
 package monitor
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/JoaoSabby/voila/internal/host"
 	"github.com/JoaoSabby/voila/internal/source"
 )
 
-// Version e a versao do Voilà.
-const Version = "0.1.0"
+// Version e a versao do Voilà, gravada na compilacao da release com
+// -ldflags "-X github.com/JoaoSabby/voila/internal/monitor.Version=0.1.0".
+var Version = "dev"
 
 // Estados do pipeline.
 const (
@@ -79,7 +82,7 @@ func newActive(path string, mod time.Time, plan source.Plan) *active {
 func (a *active) read(now time.Time, inactive time.Duration) (*Pipeline, error) {
 	p := &Pipeline{Plan: a.plan, PlanPath: a.planPath, LogFile: a.log.Path()}
 	var err error
-	pid := 0
+	pid, created := 0, int64(0)
 	if a.plan.Sources.Adapter == source.AdapterEvents {
 		p.Steps, p.Meta, err = source.ReadEvents(a.events)
 	} else {
@@ -88,7 +91,7 @@ func (a *active) read(now time.Time, inactive time.Duration) (*Pipeline, error) 
 			p.Meta, err = source.ReadMeta(a.plan.Store)
 		}
 		if err == nil {
-			pid, err = source.ReadProcessID(a.plan.Store)
+			pid, created, err = source.ReadProcess(a.plan.Store)
 		}
 	}
 	if err != nil {
@@ -97,11 +100,21 @@ func (a *active) read(now time.Time, inactive time.Duration) (*Pipeline, error) 
 	if p.Log, err = source.ReadLog(a.log); err != nil {
 		return nil, err
 	}
-	if len(p.Log) > maxLogLines {
-		p.Log = p.Log[len(p.Log)-maxLogLines:]
-	}
 	if p.Telemetry, err = a.telemetry.Read(telemetryPoints); err != nil {
 		return nil, err
+	}
+	// Reexecucao no mesmo store: log e telemetria de rodadas anteriores ficam de fora.
+	// O LOG_TIME tem so segundos, por isso o corte e no segundo do inicio do processo.
+	if created > 0 {
+		since := created / 1000 * 1000
+		p.Log = slices.DeleteFunc(p.Log, func(l source.LogLine) bool {
+			t, ok := l["_t"].(int64)
+			return ok && t < since
+		})
+		maps.DeleteFunc(p.Telemetry, func(_ string, s source.Series) bool { return s.Start < since })
+	}
+	if len(p.Log) > maxLogLines {
+		p.Log = p.Log[len(p.Log)-maxLogLines:]
 	}
 	last := a.lastActivity()
 	p.Status = status(a.plan, p.Steps, pid, now.Sub(last) > inactive)
@@ -129,16 +142,18 @@ func status(plan source.Plan, steps map[string]string, pid int, isQuiet bool) st
 			final++
 		}
 	}
+	// No erro, o targets encerra os outros workers sem gravar o estado final deles
+	dead := pid > 0 && !source.IsProcessAlive(pid)
 	switch {
-	case running && pid > 0 && !source.IsProcessAlive(pid):
+	case errored && (!running || dead):
+		return StatusError
+	case running && dead:
 		return StatusInterrupted
 	case running:
 		return StatusRunning
-	case errored:
-		return StatusError
 	case final == len(plan.Steps):
 		return StatusDone
-	case pid > 0 && !source.IsProcessAlive(pid), isQuiet:
+	case dead, isQuiet:
 		return StatusInterrupted
 	}
 	return StatusRunning

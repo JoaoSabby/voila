@@ -35,6 +35,8 @@ func TestStatus(t *testing.T) {
 		{"rodando", map[string]string{"a": "dispatched"}, alive, false, StatusRunning},
 		{"processo morreu no meio", map[string]string{"a": "dispatched"}, dead, false, StatusInterrupted},
 		{"erro", map[string]string{"a": "completed", "b": "errored"}, dead, false, StatusError},
+		{"erro com worker encerrado", map[string]string{"a": "dispatched", "b": "errored"}, dead, false, StatusError},
+		{"erro com outro no rodando", map[string]string{"a": "dispatched", "b": "errored"}, alive, false, StatusRunning},
 		{"concluido com pulo", map[string]string{"a": "skipped", "b": "canceled"}, dead, false, StatusDone},
 		{"entre nos", map[string]string{"a": "completed"}, alive, false, StatusRunning},
 		{"parado sem processo", map[string]string{"a": "completed"}, dead, false, StatusInterrupted},

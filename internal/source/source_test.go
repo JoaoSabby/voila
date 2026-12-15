@@ -54,7 +54,7 @@ func TestReadTargetsStore(t *testing.T) {
 	write(t, filepath.Join(store, "meta", "meta"), "name|type|data|command|depend|seed|path|time|size|bytes|format|repository|iteration|parent|children|seconds|warnings|error\n"+
 		"a|stem|h|c|d|1|*|t:1|s|1024|parquet|local|vector|||2.5||\n"+
 		"b|stem|h|c|d|1|*|t:2|s|0|qs|local|vector|||0.1||falhou | com barra\n")
-	write(t, filepath.Join(store, "meta", "process"), "name|value\npid|4242\ncreated|x\n")
+	write(t, filepath.Join(store, "meta", "process"), "name|value\npid|4242\ncreated|2026-12-15 08:29:03.755003\n")
 	progress, err := ReadProgress(store)
 	if err != nil || progress["a"] != "completed" || progress["b"] != "errored" {
 		t.Fatalf("progress %v %v", progress, err)
@@ -63,9 +63,10 @@ func TestReadTargetsStore(t *testing.T) {
 	if err != nil || meta["a"].Seconds != 2.5 || meta["a"].Format != "parquet" || meta["a"].Bytes != 1024 || meta["b"].Error != "falhou | com barra" {
 		t.Fatalf("meta %+v %v", meta, err)
 	}
-	pid, err := ReadProcessID(store)
-	if err != nil || pid != 4242 {
-		t.Fatalf("pid %d %v", pid, err)
+	pid, created, err := ReadProcess(store)
+	wantCreated, _ := ParseLogTime("2026-12-15 08:29:03")
+	if err != nil || pid != 4242 || created != wantCreated+755 {
+		t.Fatalf("pid %d criado %d %v", pid, created, err)
 	}
 	if !IsProcessAlive(os.Getpid()) || IsProcessAlive(0) {
 		t.Fatal("IsProcessAlive errado")

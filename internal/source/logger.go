@@ -7,8 +7,9 @@ import (
 	"time"
 )
 
-// LogLine e uma linha do pipeline.log (JSON Lines) com os campos originais e, em
-// "_t", o instante em milissegundos para a tela.
+// LogLine e uma linha do pipeline.log (JSON Lines) com os campos originais, o instante
+// em milissegundos em "_t" e, em "_n", a posicao da linha no arquivo, que identifica a
+// linha na tela mesmo quando so as ultimas sao enviadas.
 type LogLine map[string]any
 
 // ReadLog le o pipeline.log pelo tail. Linha que nao e JSON e ignorada: o log pode
@@ -19,11 +20,12 @@ func ReadLog(t *Tail) ([]LogLine, error) {
 		return nil, err
 	}
 	out := make([]LogLine, 0, len(lines))
-	for _, line := range lines {
+	for n, line := range lines {
 		var l LogLine
 		if json.Unmarshal(line, &l) != nil {
 			continue
 		}
+		l["_n"] = n
 		if ms, ok := ParseLogTime(fmt.Sprint(l["LOG_TIME"])); ok {
 			l["_t"] = ms
 		}

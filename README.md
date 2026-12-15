@@ -10,7 +10,8 @@ O Voilà não depende da linguagem que executa o pipeline. Ele lê arquivos: o s
 JSON Lines que qualquer outra ferramenta pode gravar. Um binário único serve a página, sem R,
 Node ou banco de dados rodando para alimentá-la.
 
-Versão atual: **0.1.0**.
+Cada merge na `main` publica uma versão em
+[Releases](https://github.com/JoaoSabby/voila/releases), começando pela 0.1.0.
 
 ## Sobre o nome
 
@@ -80,8 +81,18 @@ Sem pipeline em execução, a página mostra a tela de espera e o histórico.
 
 ## Instalação
 
-O repositório traz as dependências em `vendor/`, então a compilação não precisa de acesso à
-internet:
+Cada release traz o binário do Linux (x86-64) já compilado, com a versão gravada, e o
+SHA-256 para conferência:
+
+```bash
+tar -xzf voila-0.1.0-linux-amd64.tar.gz
+./voila version
+```
+
+O binário da release exige processador com AVX-512 (Intel Xeon Skylake-SP ou mais novo).
+
+Para compilar, o repositório traz as dependências em `vendor/`, e a compilação não precisa de acesso à
+internet (sem a gravação da versão, `voila version` mostra `dev`):
 
 ```bash
 go build -o voila ./cmd/voila

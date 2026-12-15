@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -38,7 +39,16 @@ func Start(pidFile, logFile string, args []string) (int, error) {
 		cmd.Process.Kill()
 		return 0, fmt.Errorf("gravando %s: %w", pidFile, err)
 	}
-	return pid, cmd.Process.Release()
+	// Falha na partida (porta ocupada, raiz invalida) acontece no primeiro segundo
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case err := <-exited:
+		os.Remove(pidFile)
+		return 0, fmt.Errorf("o Voilà parou ao iniciar (%v); veja %s", err, logFile)
+	case <-time.After(time.Second):
+		return pid, nil
+	}
 }
 
 // Stop envia SIGTERM e espera o processo sair por ate 10 s.
@@ -60,7 +70,8 @@ func Stop(pidFile string) (int, error) {
 	return pid, fmt.Errorf("o pid %d não saiu em 10 s", pid)
 }
 
-// Running le o pid gravado e confere se o processo existe.
+// Running le o pid gravado e confere se o processo existe e e o proprio voila: depois de
+// reiniciar a maquina, o pid antigo pode ser de outro programa.
 func Running(pidFile string) (int, bool) {
 	text, err := os.ReadFile(pidFile)
 	if err != nil {
@@ -70,5 +81,19 @@ func Running(pidFile string) (int, bool) {
 	if err != nil || pid <= 0 {
 		return 0, false
 	}
-	return pid, syscall.Kill(pid, 0) == nil
+	if syscall.Kill(pid, 0) != nil {
+		return 0, false
+	}
+	return pid, isVoila(pid)
+}
+
+// isVoila compara o executavel do pid com o deste processo; um binario trocado na
+// atualizacao aparece com " (deleted)" no link.
+func isVoila(pid int) bool {
+	other, err1 := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe"))
+	self, err2 := os.Executable()
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return filepath.Base(strings.TrimSuffix(other, " (deleted)")) == filepath.Base(self)
 }

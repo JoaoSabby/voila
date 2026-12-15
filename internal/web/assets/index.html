@@ -304,6 +304,17 @@
   .brand i { font-style: normal; color: var(--run); }
   .hist-btn { font: inherit; font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--soft); border: 0; border-radius: 8px; padding: 6px 11px; cursor: pointer; }
   .hist-btn:hover { color: var(--ink); }
+  /* Monitores de 19": nada no cabecalho quebra linha nem sai da tela */
+  .who b { white-space: nowrap; }
+  header > * { flex-shrink: 0; }
+  header > .overall { flex-shrink: 1; min-width: 0; }
+  .tally { flex-wrap: wrap; }
+  @media (max-width: 1600px) {
+    header { gap: 14px; padding: 10px 18px; }
+    .svc { padding: 6px 8px; }
+    .svc b span, .svc em { display: none; }
+    .clock { font-size: 24px; }
+  }
   .snap { font-size: 12px; color: var(--next); font-weight: 600; } .snap a { color: var(--run); }
   .waiting { flex: 1; display: flex; flex-direction: column; gap: 14px; }
   .waiting .end { flex: none; }

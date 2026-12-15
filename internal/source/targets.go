@@ -53,15 +53,21 @@ func ReadMeta(store string) (map[string]Meta, error) {
 	return out, err
 }
 
-// ReadProcessID le o pid do tar_make em meta/process; 0 quando nao ha.
-func ReadProcessID(store string) (int, error) {
-	pid := 0
-	err := readPiped(filepath.Join(store, "meta", "process"), func(f []string) {
-		if len(f) == 2 && f[0] == "pid" {
+// ReadProcess le em meta/process o pid do tar_make e o instante em que o processo
+// comecou, em milissegundos (hora local); zero quando nao ha.
+func ReadProcess(store string) (pid int, created int64, err error) {
+	err = readPiped(filepath.Join(store, "meta", "process"), func(f []string) {
+		if len(f) != 2 {
+			return
+		}
+		switch f[0] {
+		case "pid":
 			pid, _ = strconv.Atoi(f[1])
+		case "created":
+			created, _ = ParseLogTime(f[1])
 		}
 	})
-	return pid, err
+	return pid, created, err
 }
 
 // IsProcessAlive diz se o pid ainda existe nesta maquina.

@@ -67,19 +67,21 @@ func (m *Monitor) Run(ctx context.Context) error {
 	defer scan.Stop()
 	idleSince := time.Now()
 	m.scan()
+	m.refresh(time.Now())
 	for {
-		m.refresh(time.Now())
-		if m.isBusy() {
-			idleSince = time.Now()
-		}
-		if m.cfg.IdleExitMinutes > 0 && time.Since(idleSince) > time.Duration(m.cfg.IdleExitMinutes)*time.Minute {
-			slog.Info("encerrando por tempo ocioso", "minutos", m.cfg.IdleExitMinutes)
-			return nil
-		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
+			// So o relogio mede: a carga dos nucleos e a diferenca entre duas leituras
+			m.refresh(time.Now())
+			if m.isBusy() {
+				idleSince = time.Now()
+			}
+			if m.cfg.IdleExitMinutes > 0 && time.Since(idleSince) > time.Duration(m.cfg.IdleExitMinutes)*time.Minute {
+				slog.Info("encerrando por tempo ocioso", "minutos", m.cfg.IdleExitMinutes)
+				return nil
+			}
 		case <-scan.C:
 			m.scan()
 		case e := <-events:

@@ -48,7 +48,7 @@
 
   // Estado da tela que sobrevive aos redesenhos
   let S = null, ops = [], by = {}, unit = null, tab = query.get("aba") || "all", opened = null;
-  let focused = null, detail = null, lastCurrent = null, logKey = "", objCache = {};
+  let focused = null, detail = null, lastCurrent = null, logKey = "", logPlan = null, objCache = {};
 
   function spark(vals, w, h){
     if(!vals.length) return "";
@@ -73,6 +73,8 @@
     const list = plan.STEPS.map((s) => ({...s, DEPENDS: s.DEPENDS || [], raw: p.steps[s.STEP] || "waiting", s: base[p.steps[s.STEP]] || "wait",
       i: info[s.OPERATION], m: (p.meta || {})[s.STEP], ts: (p.telemetry || {})[s.STEP]}));
     list.forEach((o) => { if(o.s === "pass") o.i = null; });
+    // Pipeline parado: no ainda "dispatched" foi encerrado sem estado final e nao roda mais
+    if(p.status !== "running") list.forEach((o) => { if(o.s === "run") o.s = "skip"; });
     const idx = Object.fromEntries(list.map((o) => [o.STEP, o]));
     const ended = (o) => o.s === "done" || o.s === "pass";
     list.forEach((o) => { o.down = list.filter((x) => x.DEPENDS.includes(o.STEP)); o.up = o.DEPENDS.map((d) => idx[d]).filter(Boolean); });
@@ -93,7 +95,7 @@
       }
       // Tempo: em execucao conta do inicio ate agora; concluido usa o meta do targets
       const start = t ? t.start : o.i?.start;
-      if(o.s === "run" && start) o.secs = (tEnd - start) / 1000;
+      if(o.s === "run" && start) o.secs = Math.max(0, (tEnd - start) / 1000);
       else if(o.m && o.m.seconds) o.secs = o.m.seconds;
       else if(t && t.t.length) o.secs = t.t.at(-1);
       else if(o.i) o.secs = (o.i.end - o.i.start) / 1000;
@@ -104,7 +106,7 @@
 
   const count = (s) => ops.filter((o) => o.s === s).length;
   const ended = (o) => o.s === "done" || o.s === "pass";
-  const errorText = (o) => o.m?.error || unit.log?.findLast?.((r) => r.LOG_LEVEL === "ERROR" && r.OPERATION === o.OPERATION)?.ERROR_MESSAGE || unit.log?.findLast?.((r) => r.LOG_LEVEL === "ERROR")?.ERROR_MESSAGE || "erro sem mensagem";
+  const errorText = (o) => o.m?.error || unit.log?.findLast?.((r) => r.LOG_LEVEL === "ERROR" && r.OPERATION === o.OPERATION)?.ERROR_MESSAGE || "erro sem mensagem";
   const firstCancel = () => ops.find((o) => o.raw === "canceled");
   const cancelReason = () => { const f = firstCancel(); return f ? unit.log.findLast((r) => r.OPERATION === f.OPERATION && r.BLOCK)?.BLOCK || "" : ""; };
 
@@ -113,7 +115,7 @@
     const plan = unit.plan, [st, text] = STATUS[unit.status] || STATUS.running;
     $("process").innerHTML = esc(plan.PROCESS) + (histFile ? ` · <span class="snap">retrato · <a href="./">voltar ao vivo</a></span>` : "");
     $("pipeline").innerHTML = `${esc(plan.PIPELINE)} <span>${esc(plan.DETAIL)}</span>`;
-    $("state").innerHTML = badge(st, text);
+    $("state").innerHTML = badge(st, text); $("state").title = "";
     $("segs").innerHTML = ops.map((o) => `<i class="${o.s}" title="${esc(o.OPERATION)}"></i>`).join("");
     $("tally").innerHTML = ["done", "pass", "run", "fail", "next", "wait", "skip"].filter((s) => count(s)).map((s) => badge(s, `${count(s)} ${LABEL[s]}`)).join("");
     $("clock").textContent = clock(unit.elapsed);
@@ -195,7 +197,8 @@
     const peakMax = Math.max(1, ...ops.filter((o) => o.tel).map((o) => o.tel.peak));
     $("grid").innerHTML = phases.map((ph, k) => {
       const l = ops.filter((o) => o.PHASE === ph), st = phaseState(l), d = l.filter(ended).length;
-      const pd = l.reduce((a, o) => a + (o.timed ? o.secs || 0 : 0), 0);
+      // Passo pulado traz no meta o tempo da rodada anterior e fica fora da soma
+      const pd = l.reduce((a, o) => a + (o.timed && ["done", "run", "fail"].includes(o.s) ? o.secs || 0 : 0), 0);
       const arrow = {done: "arrow-done", pass: "arrow-pass", run: "arrow-run", fail: "arrow-fail"}[st] || "";
       const stages = [...new Set(l.map((o) => o.STAGE))];
       return `<div class="phase ${k === 0 ? "first" : ""} ${arrow}" data-s="${st}"><div class="ph-head">${icon(st)}<span class="ph-name">${esc(ph)}</span><span class="cnt num">${d}/${l.length}</span></div>` +
@@ -302,7 +305,10 @@
   const TABS = [["all", "Tudo"], ["blk", "Blocos"], ["sql", "SQL"], ["err", "Erros"]];
   function drawLog(){
     const log = unit.log || [];
-    const key = `${unit.planPath}|${log.length}|${tab}|${opened}`;
+    // Outro pipeline: o item aberto era de outro log
+    if(unit.planPath !== logPlan){ logPlan = unit.planPath; opened = null; }
+    // A ultima linha entra na chave: o servidor manda so as ultimas e o total pode nao mudar
+    const key = `${unit.planPath}|${log.length}|${log.at(-1)?._n}|${tab}|${opened}`;
     if(key === logKey) return;
     logKey = key;
     const n = {all: log.length, blk: 0, sql: 0, err: 0};
@@ -310,13 +316,13 @@
     $("log-file").textContent = unit.logFile || "";
     $("tabs").innerHTML = TABS.map(([k, t]) => `<button data-k="${k}" class="${k === tab ? "on" : ""} ${k === "err" && n.err ? "err" : ""}">${t} ${n[k]}</button>`).join("");
     const body = $("log-body"), stick = body.scrollTop + body.clientHeight >= body.scrollHeight - 4;
-    const lines = log.map((r, k) => ({r, k})).filter(({r}) => tab === "all" || kind(r) === tab);
+    const lines = log.map((r, k) => ({r, k: r._n ?? k})).filter(({r}) => tab === "all" || kind(r) === tab);
     body.classList.toggle("has-open", opened != null);
     body.innerHTML = lines.map(({r, k}) => {
       const t = kind(r);
       const tx = t === "err" ? esc(firstLine(r.ERROR_MESSAGE)) : t === "sql" ? `<code>${sql1(r.SQL)}</code>` : esc(r.BLOCK ?? r.msg ?? "");
       const lv = t === "err" ? badge("fail", "ERRO") : t === "sql" ? `<span class="badge b-run">${ic("sql")}SQL</span>` : r.LOG_LEVEL === "WARN" ? `<span class="badge b-next">${ic("alert")}AVISO</span>` : `<span class="badge b-wait">${ic("block")}BLOCO</span>`;
-      const full = t === "err" ? `<pre>${esc(r.ERROR_MESSAGE)}</pre>` : t === "sql" ? `<pre>${hljs.highlight(pretty(r.SQL), {language: "sql"}).value}</pre>` : `<pre>${hljs.highlight(JSON.stringify({...r, _t: undefined}, null, 2), {language: "json"}).value}</pre>`;
+      const full = t === "err" ? `<pre>${esc(r.ERROR_MESSAGE)}</pre>` : t === "sql" ? `<pre>${hljs.highlight(pretty(r.SQL), {language: "sql"}).value}</pre>` : `<pre>${hljs.highlight(JSON.stringify({...r, _t: undefined, _n: undefined}, null, 2), {language: "json"}).value}</pre>`;
       const item = k === opened ? `<div class="item"><div class="item-meta"><b>${esc(r.OPERATION)}</b> ${esc(r.PHASE)} › ${esc(r.STAGE)} · ${esc(r.LOG_TIME)}${r.ROWS != null ? ` · <b>${int(r.ROWS)}</b> linhas` : ""}</div>${full}</div>` : "";
       return `<div class="ln ${t} ${k === opened ? "open" : ""}" data-k="${k}" data-op="${esc(r.OPERATION)}"><i class="bar"></i><span class="tt">${esc(String(r.LOG_TIME ?? "").slice(11, 23))}</span>${lv}` +
         `<span class="op-n">${esc(r.OPERATION)}</span><span class="tx">${tx}</span><span class="rw">${r.ROWS != null ? `${int(r.ROWS)} linhas` : ""}</span>${ic("chev", "ch")}</div>${item}`;
@@ -383,18 +389,27 @@
     shortcuts = false;
     const find = (name) => ops.find((x) => x.OPERATION === name || x.STEP === name);
     if(query.get("abrir")){
-      const hit = (unit.log || []).map((r, k) => ({r, k})).filter(({r}) => (tab === "all" || kind(r) === tab) && (query.get("abrir") === "1" || r.OPERATION === query.get("abrir"))).at(-1);
+      const hit = (unit.log || []).map((r, k) => ({r, k: r._n ?? k})).filter(({r}) => (tab === "all" || kind(r) === tab) && (query.get("abrir") === "1" || r.OPERATION === query.get("abrir"))).at(-1);
       if(hit){ opened = hit.k; drawLog(); }
     }
     if(query.get("foco")) focus(find(query.get("foco"))?.STEP);
     if(query.get("detalhe")) openDetail(find(query.get("detalhe"))?.STEP);
   }
 
+  // Servidor fora do ar: tenta de novo a cada segundo e, depois de 3 falhas, avisa no
+  // cabecalho que a tela parou de atualizar
+  let failures = 0;
   async function poll(){
+    let ok = false;
     try {
       const r = await fetch("api/state", {cache: "no-store"});
-      if(r.ok){ S = await r.json(); render(); applyShortcuts(); }
-    } catch(e) { /* servidor fora do ar: tenta de novo no proximo segundo */ }
+      if(r.ok){ S = await r.json(); render(); applyShortcuts(); ok = true; }
+    } catch(e) { ok = false; }
+    failures = ok ? 0 : failures + 1;
+    if(failures >= 3){
+      $("state").innerHTML = badge("fail", "SEM CONEXÃO");
+      $("state").title = "O Voilà não responde; a tela mostra a última leitura.";
+    }
     setTimeout(poll, 1000);
   }
   async function loadSnapshot(){
