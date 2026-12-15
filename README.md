@@ -55,6 +55,10 @@ Histórico dos pipelines processados, guardado fora do store.
 
 ![Pipelines processados](docs/telas/7_processados.png)
 
+Sem pipeline em execução, a página mostra a tela de espera e o histórico.
+
+![Tela de espera](docs/telas/8_espera.png)
+
 ## Como funciona
 
 1. O serviço sobe uma vez, com o `voila.yaml`, e fica no ar.
