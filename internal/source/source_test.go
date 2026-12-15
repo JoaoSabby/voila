@@ -1,0 +1,180 @@
+package source
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/parquet-go/parquet-go"
+)
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadPlanDefaultsAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "logger", "monitor_plan.json")
+	write(t, path, `{"PIPELINE":"p","STEPS":[{"STEP":"a"},{"STEP":"b","DEPENDS":["a"]}]}`)
+	p, err := ReadPlan(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Store != dir || p.Sources.Adapter != AdapterTargets || p.Workers != 1 || p.Path(p.Sources.Logger) != filepath.Join(dir, "logger", "pipeline.log") {
+		t.Fatalf("padroes inesperados: %+v", p)
+	}
+	cases := map[string]string{
+		"dependencia": `{"STEPS":[{"STEP":"a","DEPENDS":["x"]}]}`,
+		"repetido":    `{"STEPS":[{"STEP":"a"},{"STEP":"a"}]}`,
+		"vazio":       `{"STEPS":[]}`,
+		"adaptador":   `{"SOURCES":{"ADAPTER":"airflow"},"STEPS":[{"STEP":"a"}]}`,
+		"json":        `{`,
+	}
+	for name, text := range cases {
+		t.Run(name, func(t *testing.T) {
+			write(t, path, text)
+			if _, err := ReadPlan(path); err == nil {
+				t.Fatal("esperava erro")
+			}
+		})
+	}
+}
+
+func TestReadTargetsStore(t *testing.T) {
+	store := t.TempDir()
+	write(t, filepath.Join(store, "meta", "progress"), "name|type|parent|branches|progress\na|stem|a|0|dispatched\na|stem|a|0|completed\nb|stem|b|0|errored\n")
+	write(t, filepath.Join(store, "meta", "meta"), "name|type|data|command|depend|seed|path|time|size|bytes|format|repository|iteration|parent|children|seconds|warnings|error\n"+
+		"a|stem|h|c|d|1|*|t:1|s|1024|parquet|local|vector|||2.5||\n"+
+		"b|stem|h|c|d|1|*|t:2|s|0|qs|local|vector|||0.1||falhou | com barra\n")
+	write(t, filepath.Join(store, "meta", "process"), "name|value\npid|4242\ncreated|2026-12-15 08:29:03.755003\n")
+	progress, err := ReadProgress(store)
+	if err != nil || progress["a"] != "completed" || progress["b"] != "errored" {
+		t.Fatalf("progress %v %v", progress, err)
+	}
+	meta, err := ReadMeta(store)
+	if err != nil || meta["a"].Seconds != 2.5 || meta["a"].Format != "parquet" || meta["a"].Bytes != 1024 || meta["b"].Error != "falhou | com barra" {
+		t.Fatalf("meta %+v %v", meta, err)
+	}
+	pid, created, err := ReadProcess(store)
+	wantCreated, _ := ParseLogTime("2026-12-15 08:29:03")
+	if err != nil || pid != 4242 || created != wantCreated+755 {
+		t.Fatalf("pid %d criado %d %v", pid, created, err)
+	}
+	if !IsProcessAlive(os.Getpid()) || IsProcessAlive(0) {
+		t.Fatal("IsProcessAlive errado")
+	}
+	empty, err := ReadProgress(t.TempDir())
+	if err != nil || len(empty) != 0 {
+		t.Fatal("store sem meta deve ser vazio, sem erro")
+	}
+}
+
+func TestTailIncrementalAndTruncate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.log")
+	tail := NewTail(path)
+	if lines, err := tail.Lines(); err != nil || len(lines) != 0 {
+		t.Fatal("arquivo ausente deve dar zero linhas")
+	}
+	write(t, path, "um\ndo")
+	lines, _ := tail.Lines()
+	if len(lines) != 1 {
+		t.Fatalf("linha incompleta nao pode entrar: %q", lines)
+	}
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("is\ntres\n")
+	f.Close()
+	lines, _ = tail.Lines()
+	if len(lines) != 3 || string(lines[1]) != "dois" {
+		t.Fatalf("%q", lines)
+	}
+	write(t, path, "novo\n")
+	lines, _ = tail.Lines()
+	if len(lines) != 1 || string(lines[0]) != "novo" {
+		t.Fatalf("arquivo encolhido deve recomecar: %q", lines)
+	}
+}
+
+func TestReadLogAndTime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pipeline.log")
+	write(t, path, `{"LOG_TIME":"2026-12-15 07:00:01.250","OPERATION":"A","BLOCK":"b"}`+"\nnao json\n"+`{"LOG_TIME":"2026-12-15T07:00:02Z"}`+"\n")
+	lines, err := ReadLog(NewTail(path))
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("%v %v", lines, err)
+	}
+	want := time.Date(2026, 12, 15, 7, 0, 1, 250e6, time.Local).UnixMilli()
+	if lines[0]["_t"] != want {
+		t.Fatalf("instante %v, esperado %d", lines[0]["_t"], want)
+	}
+	if lines[1]["_t"] != time.Date(2026, 12, 15, 7, 0, 2, 0, time.UTC).UnixMilli() {
+		t.Fatal("RFC 3339 nao lido")
+	}
+}
+
+func TestTelemetryLatestRunAndPeak(t *testing.T) {
+	dir := t.TempDir()
+	line := func(at, core, rss string) string {
+		return "__AUTOMETRIC__|0.1|1|a_b|0|" + at + "|" + core + "|1|" + rss + "|9|p|__AUTOMETRIC__\n"
+	}
+	write(t, filepath.Join(dir, "a_b_20261215T070000.log"), line("100", "50", "1048576"))
+	write(t, filepath.Join(dir, "a_b_20261215T080000.log"),
+		line("200", "0", "1048576")+line("201", "100", "3145728")+"lixo do R\n"+"__AUTOMETRIC__|0.1|1|a_b|1|202|0|1|0|9|p|__AUTOMETRIC__\n"+line("202", "200", "2097152"))
+	series, err := NewTelemetry(dir).Read(300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, ok := series["a_b"]
+	if !ok || len(s.T) != 3 || s.Start != 200000 || s.Peak != 3 || s.PeakAt != 1 || s.Mean != 100 {
+		t.Fatalf("serie inesperada: %+v", series)
+	}
+	if got := reduce([]float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, 4); len(got) != 4 || got[0] != 0 || got[3] != 9 {
+		t.Fatalf("reduce %v", got)
+	}
+}
+
+func TestReadEvents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	write(t, path, `{"STEP":"a","STATE":"dispatched"}`+"\n"+`{"STEP":"a","STATE":"errored","ERROR":"x","SECONDS":3}`+"\n")
+	states, metas, err := ReadEvents(NewTail(path))
+	if err != nil || states["a"] != "errored" || metas["a"].Error != "x" || metas["a"].Seconds != 3 {
+		t.Fatalf("%v %v %v", states, metas, err)
+	}
+	write(t, path, "{\n")
+	if _, _, err := ReadEvents(NewTail(path)); err == nil {
+		t.Fatal("linha invalida deve dar erro")
+	}
+}
+
+type returned struct {
+	TableCode string    `parquet:"TABLE_CODE"`
+	Rows      int64     `parquet:"ROWS"`
+	Day       time.Time `parquet:"DATA_REFERENCIA,date"`
+	Note      *string   `parquet:"NOTE,optional"`
+}
+
+func TestReadObject(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "obj")
+	note := "ok"
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	rows := []returned{{"t1", 10, day, &note}, {"t2", 20, day, nil}, {"t3", 30, day, nil}}
+	if err := parquet.WriteFile(path, rows); err != nil {
+		t.Fatal(err)
+	}
+	obj, err := ReadObject(path, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obj.NumRows != 3 || len(obj.Rows) != 2 || strings.Join(obj.Columns, ",") != "TABLE_CODE,ROWS,DATA_REFERENCIA,NOTE" {
+		t.Fatalf("objeto inesperado: %+v", obj)
+	}
+	if strings.Join(obj.Rows[0], ",") != "t1,10,2026-12-01,ok" || obj.Rows[1][3] != "NA" {
+		t.Fatalf("linhas inesperadas: %q", obj.Rows)
+	}
+}

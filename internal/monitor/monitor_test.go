@@ -1,0 +1,101 @@
+package monitor
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/JoaoSabby/voila/internal/config"
+	"github.com/JoaoSabby/voila/internal/host"
+	"github.com/JoaoSabby/voila/internal/source"
+)
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	plan := source.Plan{Steps: []source.Step{{Step: "a"}, {Step: "b"}}}
+	alive, dead := os.Getpid(), 1<<30
+	cases := []struct {
+		name  string
+		steps map[string]string
+		pid   int
+		quiet bool
+		want  string
+	}{
+		{"rodando", map[string]string{"a": "dispatched"}, alive, false, StatusRunning},
+		{"processo morreu no meio", map[string]string{"a": "dispatched"}, dead, false, StatusInterrupted},
+		{"erro", map[string]string{"a": "completed", "b": "errored"}, dead, false, StatusError},
+		{"erro com worker encerrado", map[string]string{"a": "dispatched", "b": "errored"}, dead, false, StatusError},
+		{"erro com outro no rodando", map[string]string{"a": "dispatched", "b": "errored"}, alive, false, StatusRunning},
+		{"concluido com pulo", map[string]string{"a": "skipped", "b": "canceled"}, dead, false, StatusDone},
+		{"entre nos", map[string]string{"a": "completed"}, alive, false, StatusRunning},
+		{"parado sem processo", map[string]string{"a": "completed"}, dead, false, StatusInterrupted},
+		{"sem atividade", map[string]string{}, 0, true, StatusInterrupted},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := status(plan, c.steps, c.pid, c.quiet); got != c.want {
+				t.Fatalf("status %q, esperado %q", got, c.want)
+			}
+		})
+	}
+}
+
+// Dois stores: o mais antigo concluido e o mais novo em execucao; o monitor segue o
+// mais novo e grava no historico o retrato de cada um quando acaba.
+func TestMonitorFollowsNewestPlanAndSavesSnapshot(t *testing.T) {
+	root, history := t.TempDir(), t.TempDir()
+	cfg := config.Config{Root: root, History: history, Plan: "*/*/logger/monitor_plan.json", ScanSeconds: 2, InactiveMinutes: 30}
+	write(t, filepath.Join(root, "fake", "proc", "stat"), "cpu0 1 0 0 1 0\n")
+	write(t, filepath.Join(root, "fake", "proc", "cpuinfo"), "processor : 0\nphysical id : 0\ncore id : 0\n")
+	write(t, filepath.Join(root, "fake", "proc", "meminfo"), "MemTotal: 1048576 kB\nMemAvailable: 524288 kB\n")
+	sampler, err := host.NewSampler(filepath.Join(root, "fake"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(cfg, sampler)
+	newStore := func(name, run, progress string, age time.Duration) string {
+		store := filepath.Join(root, name, "20261201")
+		plan := filepath.Join(store, "logger", "monitor_plan.json")
+		write(t, plan, `{"RUN":"`+run+`","PROCESS":"Teste","PIPELINE":"`+name+`","DETAIL":"2026-12-01","STEPS":[{"STEP":"a","OPERATION":"A","PHASE":"F","STAGE":"E"}]}`)
+		write(t, filepath.Join(store, "meta", "progress"), "name|type|parent|branches|progress\na|stem|a|0|"+progress+"\n")
+		write(t, filepath.Join(store, "meta", "process"), "name|value\npid|"+strconv.Itoa(os.Getpid())+"\n")
+		write(t, filepath.Join(store, "logger", "pipeline.log"), `{"LOG_TIME":"2026-12-15 07:00:00","OPERATION":"A","BLOCK":"faz"}`+"\n")
+		when := time.Now().Add(-age)
+		os.Chtimes(plan, when, when)
+		return store
+	}
+	newStore("old", "r1", "completed", time.Hour)
+	m.scan()
+	m.refresh(time.Now())
+	st := m.State()
+	if st.Pipeline == nil || st.Pipeline.Plan.Pipeline != "old" || st.Pipeline.Status != StatusDone {
+		t.Fatalf("esperava old concluido: %+v", st.Pipeline)
+	}
+	if _, err := os.Stat(filepath.Join(history, "r1", "old_2026-12-01.json")); err != nil {
+		t.Fatalf("retrato nao gravado: %v", err)
+	}
+	if len(st.History) != 1 || st.History[0].Status != StatusDone {
+		t.Fatalf("historico: %+v", st.History)
+	}
+	newStore("new", "r1", "dispatched", 0)
+	m.scan()
+	m.refresh(time.Now())
+	st = m.State()
+	if st.Pipeline.Plan.Pipeline != "new" || st.Pipeline.Status != StatusRunning || len(st.Pipeline.Log) != 1 {
+		t.Fatalf("esperava new em execucao: %+v", st.Pipeline)
+	}
+	if _, err := m.Object("a", 5); err == nil {
+		t.Fatal("passo sem meta parquet nao tem retorno")
+	}
+}

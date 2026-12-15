@@ -1,0 +1,118 @@
+// Comando voila: monitor de pipeline DAG.
+//
+//	voila [serve|start|stop|status|version] [-config voila.yaml]
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/JoaoSabby/voila/internal/config"
+	"github.com/JoaoSabby/voila/internal/daemon"
+	"github.com/JoaoSabby/voila/internal/host"
+	"github.com/JoaoSabby/voila/internal/monitor"
+	"github.com/JoaoSabby/voila/internal/web"
+)
+
+const usage = `uso: voila [comando] [-config voila.yaml]
+
+comandos:
+  serve    roda em primeiro plano (padrão)
+  start    roda como serviço permanente do usuário, desligado do terminal
+  stop     para o serviço
+  status   diz se o serviço está rodando
+  version  mostra a versão
+`
+
+func main() {
+	command := "serve"
+	args := os.Args[1:]
+	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
+		command, args = args[0], args[1:]
+	}
+	flags := flag.NewFlagSet("voila", flag.ExitOnError)
+	flags.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	configPath := flags.String("config", "voila.yaml", "arquivo de configuração")
+	flags.Parse(args)
+	if err := run(command, *configPath); err != nil {
+		fmt.Fprintln(os.Stderr, "voila:", err)
+		os.Exit(1)
+	}
+}
+
+func run(command, configPath string) error {
+	if command == "version" {
+		fmt.Println("Voilà", monitor.Version)
+		return nil
+	}
+	cfg, err := config.Read(configPath)
+	if err != nil {
+		return err
+	}
+	switch command {
+	case "serve":
+		return serve(cfg)
+	case "start":
+		pid, err := daemon.Start(cfg.PIDFile, cfg.LogFile, []string{"serve", "-config", configPath})
+		if err == nil {
+			fmt.Printf("Voilà rodando (pid %d) em http://%s; log em %s\n", pid, address(cfg), cfg.LogFile)
+		}
+		return err
+	case "stop":
+		pid, err := daemon.Stop(cfg.PIDFile)
+		if err == nil {
+			fmt.Printf("Voilà parado (pid %d)\n", pid)
+		}
+		return err
+	case "status":
+		if pid, ok := daemon.Running(cfg.PIDFile); ok {
+			fmt.Printf("Voilà rodando (pid %d) em http://%s\n", pid, address(cfg))
+			return nil
+		}
+		return errors.New("o Voilà não está rodando")
+	}
+	return fmt.Errorf("comando desconhecido %q\n%s", command, usage)
+}
+
+func address(cfg config.Config) string {
+	return net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+}
+
+// serve roda o monitor e o servidor HTTP ate SIGTERM, SIGINT ou o tempo ocioso.
+func serve(cfg config.Config) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	sampler, err := host.NewSampler("/")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.History, 0o755); err != nil {
+		return fmt.Errorf("criando o histórico: %w", err)
+	}
+	m := monitor.New(cfg, sampler)
+	server := &http.Server{Addr: address(cfg), Handler: web.NewHandler(m, cfg.History), ReadHeaderTimeout: 10 * time.Second}
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return fmt.Errorf("abrindo %s: %w", server.Addr, err)
+	}
+	slog.Info("Voilà no ar", "versão", monitor.Version, "endereço", "http://"+server.Addr, "raiz", cfg.Root)
+	go server.Serve(listener)
+	err = m.Run(ctx)
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server.Shutdown(shutdown)
+	if pid, ok := daemon.Running(cfg.PIDFile); ok && pid == os.Getpid() {
+		os.Remove(cfg.PIDFile)
+	}
+	return err
+}
