@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -99,8 +100,15 @@ func (m *Monitor) isBusy() bool {
 	return m.state.Pipeline != nil && m.state.Pipeline.Status == StatusRunning
 }
 
-// scan troca o pipeline ativo pelo plano gravado mais recentemente.
+// scan troca o pipeline ativo pelo plano gravado mais recentemente. Plano apagado (store
+// destruido) larga o pipeline: lido sem o store, ele pareceria em execucao.
 func (m *Monitor) scan() {
+	if m.current != nil {
+		if _, err := os.Stat(m.current.planPath); errors.Is(err, fs.ErrNotExist) {
+			slog.Info("plano removido", "plano", m.current.planPath)
+			m.current = nil
+		}
+	}
 	paths, _ := filepath.Glob(filepath.Join(m.cfg.Root, m.cfg.Plan))
 	var newest string
 	var newestMod time.Time
@@ -134,9 +142,12 @@ func (m *Monitor) refresh(now time.Time) {
 	}
 	var p *Pipeline
 	if a := m.current; a != nil {
+		// Falha de leitura mantem o ultimo estado lido, em vez de mostrar a tela de espera
 		if p, err = a.read(now, time.Duration(m.cfg.InactiveMinutes)*time.Minute); err != nil {
 			slog.Warn("lendo pipeline", "erro", err)
+			p = a.last
 		}
+		a.last = p
 		if p != nil && p.Status != StatusRunning && a.saved != p.Status {
 			if rel, err := saveSnapshot(m.cfg.History, a.runOf(), p); err != nil {
 				slog.Warn("retrato", "erro", err)

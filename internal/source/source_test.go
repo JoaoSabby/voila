@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/parquet-go/parquet-go"
+	"github.com/parquet-go/parquet-go/format"
 )
 
 func write(t *testing.T, path, text string) {
@@ -134,6 +135,12 @@ func TestTelemetryLatestRunAndPeak(t *testing.T) {
 	if !ok || len(s.T) != 3 || s.Start != 200000 || s.Peak != 3 || s.PeakAt != 1 || s.Mean != 100 {
 		t.Fatalf("serie inesperada: %+v", series)
 	}
+	// Amostra "nan" fica de fora: o JSON da tela nao aceita NaN
+	write(t, filepath.Join(dir, "c_20261215T080000.log"), line("300", "nan", "1048576")+line("301", "10", "1048576"))
+	series, err = NewTelemetry(dir).Read(300)
+	if err != nil || len(series["c"].T) != 1 || series["c"].Mean != 10 {
+		t.Fatalf("serie com nan: %+v %v", series["c"], err)
+	}
 	if got := reduce([]float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, 4); len(got) != 4 || got[0] != 0 || got[3] != 9 {
 		t.Fatalf("reduce %v", got)
 	}
@@ -176,5 +183,20 @@ func TestReadObject(t *testing.T) {
 	}
 	if strings.Join(obj.Rows[0], ",") != "t1,10,2026-12-01,ok" || obj.Rows[1][3] != "NA" {
 		t.Fatalf("linhas inesperadas: %q", obj.Rows)
+	}
+}
+
+// Instante marcado como UTC aparece na hora local, como no log; sem a marca, como gravado
+func TestFormatTimestamp(t *testing.T) {
+	at := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
+	value := parquet.Int64Value(at.UnixMilli())
+	unit := format.TimeUnit{Value: &format.MilliSeconds{}}
+	utc := &format.LogicalType{Value: &format.TimestampType{IsAdjustedToUTC: true, Unit: unit}}
+	wall := &format.LogicalType{Value: &format.TimestampType{IsAdjustedToUTC: false, Unit: unit}}
+	if got, want := formatValue(value, utc), at.Local().Format("2006-01-02 15:04:05.000"); got != want {
+		t.Fatalf("UTC: %s, esperado %s", got, want)
+	}
+	if got := formatValue(value, wall); got != "2026-12-15 11:00:00.000" {
+		t.Fatalf("hora de parede: %s", got)
 	}
 }

@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -82,7 +83,8 @@ func parseAutometric(lines [][]byte, points int) (Series, bool) {
 		at, err1 := strconv.ParseFloat(f[5], 64)
 		core, err2 := strconv.ParseFloat(f[6], 64)
 		rss, err3 := strconv.ParseFloat(f[8], 64)
-		if err1 != nil || err2 != nil || err3 != nil {
+		// "nan" e "inf" passam no ParseFloat, mas o JSON da tela nao aceita esses valores
+		if err1 != nil || err2 != nil || err3 != nil || !isFinite(at, core, rss) {
 			continue
 		}
 		if len(s.T) == 0 {
@@ -106,6 +108,15 @@ func parseAutometric(lines [][]byte, points int) (Series, bool) {
 	s.Mean = sum / float64(len(s.Core))
 	s.T, s.Core, s.RSS = reduce(s.T, points), reduce(s.Core, points), reduce(s.RSS, points)
 	return s, true
+}
+
+func isFinite(values ...float64) bool {
+	for _, v := range values {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // reduce mantem no maximo n amostras igualmente espacadas, sempre com a ultima.
