@@ -51,11 +51,12 @@ func TestStatus(t *testing.T) {
 	}
 }
 
-// Dois stores: o mais antigo concluido e o mais novo em execucao; o monitor segue o
-// mais novo e grava no historico o retrato de cada um quando acaba.
-func TestMonitorFollowsNewestPlanAndSavesSnapshot(t *testing.T) {
+// O plano fixo aponta primeiro para um store concluido e depois para outro em execucao;
+// o monitor segue o plano e grava no historico o retrato de cada um quando acaba.
+func TestMonitorFollowsPlanFileAndSavesSnapshot(t *testing.T) {
 	root, history := t.TempDir(), t.TempDir()
-	cfg := config.Config{Root: root, History: history, Plan: "*/*/logger/monitor_plan.json", ScanSeconds: 2, InactiveMinutes: 30}
+	planFile := filepath.Join(root, "voila", "voila_pipeline_plan.json")
+	cfg := config.Config{PlanFile: planFile, HistoryDir: history}
 	write(t, filepath.Join(root, "fake", "proc", "stat"), "cpu0 1 0 0 1 0\n")
 	write(t, filepath.Join(root, "fake", "proc", "cpuinfo"), "processor : 0\nphysical id : 0\ncore id : 0\n")
 	write(t, filepath.Join(root, "fake", "proc", "meminfo"), "MemTotal: 1048576 kB\nMemAvailable: 524288 kB\n")
@@ -66,13 +67,12 @@ func TestMonitorFollowsNewestPlanAndSavesSnapshot(t *testing.T) {
 	m := New(cfg, sampler)
 	newStore := func(name, run, progress string, age time.Duration) string {
 		store := filepath.Join(root, name, "20261201")
-		plan := filepath.Join(store, "logger", "monitor_plan.json")
-		write(t, plan, `{"RUN":"`+run+`","PROCESS":"Teste","PIPELINE":"`+name+`","DETAIL":"2026-12-01","STEPS":[{"STEP":"a","OPERATION":"A","PHASE":"F","STAGE":"E"}]}`)
 		write(t, filepath.Join(store, "meta", "progress"), "name|type|parent|branches|progress\na|stem|a|0|"+progress+"\n")
 		write(t, filepath.Join(store, "meta", "process"), "name|value\npid|"+strconv.Itoa(os.Getpid())+"\n")
 		write(t, filepath.Join(store, "logger", "pipeline.log"), `{"LOG_TIME":"2026-12-15 07:00:00","OPERATION":"A","BLOCK":"faz"}`+"\n")
+		write(t, planFile, `{"RUN":"`+run+`","PROCESS":"Teste","PIPELINE":"`+name+`","DETAIL":"2026-12-01","STORE":"`+store+`","STEPS":[{"STEP":"a","OPERATION":"A","PHASE":"F","STAGE":"E"}]}`)
 		when := time.Now().Add(-age)
-		os.Chtimes(plan, when, when)
+		os.Chtimes(planFile, when, when)
 		return store
 	}
 	newStore("old", "r1", "completed", time.Hour)
@@ -98,12 +98,10 @@ func TestMonitorFollowsNewestPlanAndSavesSnapshot(t *testing.T) {
 	if _, err := m.Object("a", 5); err == nil {
 		t.Fatal("passo sem meta parquet nao tem retorno")
 	}
-	// Unico store destruido sem plano novo: o monitor larga o pipeline, sem trocar o
-	// retrato concluido por um interrompido vazio
+	// Store destruido com o plano ainda apontando para ele: o monitor larga o pipeline e
+	// nao volta a pega-lo enquanto o plano nao mudar
 	os.RemoveAll(filepath.Join(root, "new"))
-	m.scan()
-	m.refresh(time.Now())
-	os.RemoveAll(filepath.Join(root, "old"))
+	m.refresh(time.Now().Add(time.Hour))
 	m.scan()
 	m.refresh(time.Now().Add(time.Hour))
 	if st = m.State(); st.Pipeline != nil {
@@ -112,13 +110,24 @@ func TestMonitorFollowsNewestPlanAndSavesSnapshot(t *testing.T) {
 	if st.History[0].Status != StatusDone {
 		t.Fatalf("retrato sobrescrito: %+v", st.History)
 	}
+	// Plano novo volta a ser acompanhado; plano apagado larga o pipeline
+	newStore("old", "r2", "completed", 0)
+	m.scan()
+	if m.current == nil {
+		t.Fatal("plano novo nao acompanhado")
+	}
+	os.Remove(planFile)
+	m.scan()
+	if m.current != nil {
+		t.Fatal("plano apagado ainda acompanhado")
+	}
 }
 
 // Reexecucao no mesmo store: log e telemetria anteriores ao inicio do processo saem
 func TestReadDropsPreviousRun(t *testing.T) {
 	store := t.TempDir()
 	plan := filepath.Join(store, "logger", "monitor_plan.json")
-	write(t, plan, `{"PIPELINE":"p","STEPS":[{"STEP":"a","OPERATION":"A"}]}`)
+	write(t, plan, `{"PIPELINE":"p","STORE":"`+store+`","STEPS":[{"STEP":"a","OPERATION":"A"}]}`)
 	write(t, filepath.Join(store, "meta", "process"),
 		"name|value\npid|"+strconv.Itoa(os.Getpid())+"\ncreated|2026-12-15 08:00:00.400\n")
 	write(t, filepath.Join(store, "logger", "pipeline.log"),

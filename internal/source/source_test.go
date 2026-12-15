@@ -24,7 +24,7 @@ func write(t *testing.T, path, text string) {
 func TestReadPlanDefaultsAndValidation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "logger", "monitor_plan.json")
-	write(t, path, `{"PIPELINE":"p","STEPS":[{"STEP":"a"},{"STEP":"b","DEPENDS":["a"]}]}`)
+	write(t, path, `{"PIPELINE":"p","STORE":"`+dir+`","STEPS":[{"STEP":"a"},{"STEP":"b","DEPENDS":["a"]}]}`)
 	p, err := ReadPlan(path)
 	if err != nil {
 		t.Fatal(err)
@@ -33,10 +33,11 @@ func TestReadPlanDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("padroes inesperados: %+v", p)
 	}
 	cases := map[string]string{
-		"dependencia": `{"STEPS":[{"STEP":"a","DEPENDS":["x"]}]}`,
-		"repetido":    `{"STEPS":[{"STEP":"a"},{"STEP":"a"}]}`,
-		"vazio":       `{"STEPS":[]}`,
-		"adaptador":   `{"SOURCES":{"ADAPTER":"airflow"},"STEPS":[{"STEP":"a"}]}`,
+		"dependencia": `{"STORE":"/s","STEPS":[{"STEP":"a","DEPENDS":["x"]}]}`,
+		"repetido":    `{"STORE":"/s","STEPS":[{"STEP":"a"},{"STEP":"a"}]}`,
+		"vazio":       `{"STORE":"/s","STEPS":[]}`,
+		"store":       `{"STEPS":[{"STEP":"a"}]}`,
+		"adaptador":   `{"STORE":"/s","SOURCES":{"ADAPTER":"airflow"},"STEPS":[{"STEP":"a"}]}`,
 		"json":        `{`,
 	}
 	for name, text := range cases {

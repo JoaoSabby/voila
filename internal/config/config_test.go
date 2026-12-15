@@ -9,24 +9,26 @@ import (
 func TestReadDefaultsAndRelativePaths(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "voila.yaml")
-	if err := os.WriteFile(path, []byte("root: stores\nhistory: /h\n"), 0o600); err != nil {
+	text := "voila_pipeline_plan_file: plano.json\nvoila_historical_dir: /h\nvoila_log_file: log\n"
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Root != filepath.Join(dir, "stores") || cfg.History != "/h" || cfg.Port != 8765 || cfg.Plan == "" {
+	if cfg.PlanFile != filepath.Join(dir, "plano.json") || cfg.HistoryDir != "/h" || cfg.Port != 8765 ||
+		cfg.PIDFile() != filepath.Join(dir, "log", "voila.pid") || cfg.LogFile() != filepath.Join(dir, "log", "voila.log") {
 		t.Fatalf("config inesperada: %+v", cfg)
 	}
 }
 
-func TestReadRejectsMissingRoot(t *testing.T) {
+func TestReadRejectsMissingPlanFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "voila.yaml")
-	if err := os.WriteFile(path, []byte("history: /h\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("voila_historical_dir: /h\nvoila_log_file: /l\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Read(path); err == nil {
-		t.Fatal("esperava erro sem root")
+		t.Fatal("esperava erro sem voila_pipeline_plan_file")
 	}
 }

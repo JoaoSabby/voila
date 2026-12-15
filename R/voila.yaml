@@ -1,10 +1,16 @@
 # Configuracao do Voila no conteiner de teste
-root: /stores
-plan: "*/*/logger/monitor_plan.json"
-history: /voila/history
+
+# Arquivo json com o plano de execucao do pipeline
+voila_pipeline_plan_file: /voila/voila_pipeline_plan.json
+
+# Pasta do historico, fora dos stores
+voila_historical_dir: /voila/historical
+
+# Pasta para log do voila
+voila_log_file: /voila/log
+
+# Endereco da pagina (padrao: 127.0.0.1)
 host: 0.0.0.0
+
+# Porta da pagina (padrao: 8765)
 port: 8765
-scan_seconds: 2
-inactive_minutes: 30
-pid_file: /voila/voila.pid
-log_file: /voila/voila.log

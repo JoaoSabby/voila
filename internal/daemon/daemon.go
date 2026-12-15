@@ -23,6 +23,9 @@ func Start(pidFile, logFile string, args []string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("localizando o binário: %w", err)
 	}
+	if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
+		return 0, fmt.Errorf("criando a pasta de log: %w", err)
+	}
 	out, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return 0, fmt.Errorf("abrindo o log %s: %w", logFile, err)
@@ -39,7 +42,7 @@ func Start(pidFile, logFile string, args []string) (int, error) {
 		cmd.Process.Kill()
 		return 0, fmt.Errorf("gravando %s: %w", pidFile, err)
 	}
-	// Falha na partida (porta ocupada, raiz invalida) acontece no primeiro segundo
+	// Falha na partida (porta ocupada, pasta invalida) acontece no primeiro segundo
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	select {

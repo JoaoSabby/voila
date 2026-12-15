@@ -66,9 +66,6 @@ func ReadPlan(path string) (Plan, error) {
 	if err := json.Unmarshal(text, &p); err != nil {
 		return Plan{}, fmt.Errorf("lendo plano %s: %w", path, err)
 	}
-	if p.Store == "" {
-		p.Store = filepath.Dir(filepath.Dir(path))
-	}
 	if p.Workers < 1 {
 		p.Workers = 1
 	}
@@ -89,6 +86,9 @@ func setDefault(field *string, value string) {
 }
 
 func validatePlan(p Plan) error {
+	if p.Store == "" {
+		return fmt.Errorf("STORE vazio")
+	}
 	if p.Sources.Adapter != AdapterTargets && p.Sources.Adapter != AdapterEvents {
 		return fmt.Errorf("SOURCES.ADAPTER %q desconhecido", p.Sources.Adapter)
 	}
