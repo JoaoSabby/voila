@@ -65,6 +65,7 @@ type active struct {
 	events    *source.Tail
 	telemetry *source.Telemetry
 	saved     string
+	last      *Pipeline
 }
 
 func newActive(path string, mod time.Time, plan source.Plan) *active {

@@ -88,7 +88,13 @@ func formatValue(v parquet.Value, lt *format.LogicalType) string {
 			if t.Unit.Value != nil {
 				unit = t.Unit.Value.Duration()
 			}
-			return time.Unix(0, v.Int64()*int64(unit)).UTC().Format("2006-01-02 15:04:05.000")
+			// Instante em UTC (POSIXct do R) vai para a hora local, como no log; sem UTC, a
+			// hora gravada ja e a de parede
+			ts := time.Unix(0, v.Int64()*int64(unit)).UTC()
+			if t.IsAdjustedToUTC {
+				ts = ts.Local()
+			}
+			return ts.Format("2006-01-02 15:04:05.000")
 		case *format.DecimalType:
 			return formatDecimal(v, int(t.Scale))
 		}

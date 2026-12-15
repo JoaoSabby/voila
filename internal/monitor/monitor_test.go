@@ -98,4 +98,50 @@ func TestMonitorFollowsNewestPlanAndSavesSnapshot(t *testing.T) {
 	if _, err := m.Object("a", 5); err == nil {
 		t.Fatal("passo sem meta parquet nao tem retorno")
 	}
+	// Unico store destruido sem plano novo: o monitor larga o pipeline, sem trocar o
+	// retrato concluido por um interrompido vazio
+	os.RemoveAll(filepath.Join(root, "new"))
+	m.scan()
+	m.refresh(time.Now())
+	os.RemoveAll(filepath.Join(root, "old"))
+	m.scan()
+	m.refresh(time.Now().Add(time.Hour))
+	if st = m.State(); st.Pipeline != nil {
+		t.Fatalf("store apagado ainda acompanhado: %+v", st.Pipeline)
+	}
+	if st.History[0].Status != StatusDone {
+		t.Fatalf("retrato sobrescrito: %+v", st.History)
+	}
+}
+
+// Reexecucao no mesmo store: log e telemetria anteriores ao inicio do processo saem
+func TestReadDropsPreviousRun(t *testing.T) {
+	store := t.TempDir()
+	plan := filepath.Join(store, "logger", "monitor_plan.json")
+	write(t, plan, `{"PIPELINE":"p","STEPS":[{"STEP":"a","OPERATION":"A"}]}`)
+	write(t, filepath.Join(store, "meta", "process"),
+		"name|value\npid|"+strconv.Itoa(os.Getpid())+"\ncreated|2026-12-15 08:00:00.400\n")
+	write(t, filepath.Join(store, "logger", "pipeline.log"),
+		`{"LOG_TIME":"2026-12-15 07:59:59","OPERATION":"A","BLOCK":"rodada anterior"}`+"\n"+
+			`{"LOG_TIME":"2026-12-15 08:00:00","OPERATION":"A","BLOCK":"esta rodada"}`+"\n")
+	start, _ := source.ParseLogTime("2026-12-15 08:00:00")
+	line := func(at int64) string {
+		return "__AUTOMETRIC__|0.1|1|a|0|" + strconv.FormatInt(at, 10) + "|1|1|1|9|p|__AUTOMETRIC__\n"
+	}
+	write(t, filepath.Join(store, "telemetry", "a_20261215T075900.log"), line(start/1000-60))
+	write(t, filepath.Join(store, "telemetry", "b_20261215T080001.log"), line(start/1000+1))
+	p, err := source.ReadPlan(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := newActive(plan, time.Now(), p).read(time.Now(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Log) != 1 || got.Log[0]["BLOCK"] != "esta rodada" {
+		t.Fatalf("log: %v", got.Log)
+	}
+	if _, old := got.Telemetry["a"]; old || len(got.Telemetry) != 1 {
+		t.Fatalf("telemetria: %v", got.Telemetry)
+	}
 }
