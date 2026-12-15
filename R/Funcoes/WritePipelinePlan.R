@@ -89,8 +89,8 @@ WritePipelinePlan <- function(){
   ## Grava o plano com nome temporario e renomeia, para o Voila nunca ler um plano pela metade
   LoggerPipelineBlock("Grava o plano com nome temporario e renomeia")
 
-  # Arquivo do plano
-  filePlan <- file.path(tar_path_store(), "logger", "monitor_plan.json")
+  # Arquivo do plano, o mesmo voila_pipeline_plan_file do voila.yaml
+  filePlan <- Sys.getenv("VOILA_PIPELINE_PLAN_FILE")
 
   # Arquivo temporario na mesma pasta
   fileTemporary <- paste0(filePlan, ".tmp")

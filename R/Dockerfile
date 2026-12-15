@@ -27,6 +27,7 @@ COPY R/install_packages.R /tmp/install_packages.R
 RUN Rscript /tmp/install_packages.R && rm /tmp/install_packages.R
 COPY --from=voila /voila /usr/local/bin/voila
 COPY R /app
+ENV VOILA_PIPELINE_PLAN_FILE=/voila/voila_pipeline_plan.json
 WORKDIR /app
 EXPOSE 8765
 CMD ["bash", "/app/run_test.sh"]

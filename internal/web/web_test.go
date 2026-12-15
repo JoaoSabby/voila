@@ -20,7 +20,7 @@ func TestHandlerRoutes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(history, "r1", "p.json"), []byte(`{"status":"done"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := NewHandler(monitor.New(config.Config{History: history}, nil), history)
+	h := NewHandler(monitor.New(config.Config{HistoryDir: history}, nil), history)
 	cases := []struct {
 		url  string
 		code int

@@ -69,21 +69,20 @@ Sem pipeline em execução, a página mostra a tela de espera e o histórico.
 ## Como funciona
 
 1. O serviço sobe uma vez, com o `voila.yaml`, e fica no ar.
-2. O `voila.yaml` diz onde procurar os pipelines (raiz e padrão do plano), onde guardar o
-   histórico e em que endereço servir a página.
+2. O `voila.yaml` diz qual arquivo de plano acompanhar, onde guardar o histórico e o log e
+   em que endereço servir a página.
 3. Sem pipeline em execução, a página mostra a tela de espera e o histórico.
-4. A primeira operação do pipeline grava o plano (`monitor_plan.json`) com nome temporário e
-   o renomeia. O Voilà percebe o plano novo (inotify e varredura periódica) e passa a
-   acompanhar aquele pipeline.
+4. A primeira operação do pipeline grava o plano no arquivo `voila_pipeline_plan_file`, com
+   nome temporário e depois renomeado. O Voilà percebe o plano novo (inotify e conferência a
+   cada 2 segundos) e passa a acompanhar o pipeline do store indicado em `STORE`.
 5. Um pipeline por vez é acompanhado: quando vários rodam em sequência (uma tabela depois da
-   outra, por exemplo), o plano mais recente assume a tela. O campo `RUN` agrupa os pipelines
+   outra, por exemplo), cada plano gravado substitui o anterior na tela. O campo `RUN` agrupa os pipelines
    de uma mesma execução.
 6. O pipeline termina quando todas as operações chegam a um estado final. Se o processo morre
-   ou fica parado além de `inactive_minutes`, ele é marcado como interrompido.
-7. Ao terminar, o Voilà grava um retrato em `<history>/<RUN>/<PIPELINE>_<DETAIL>.json`, fora
+   ou fica 30 minutos sem atividade, ele é marcado como interrompido.
+7. Ao terminar, o Voilà grava um retrato em `<voila_historical_dir>/<RUN>/<PIPELINE>_<DETAIL>.json`, fora
    do store, para que o histórico sobreviva à limpeza do store.
-8. O serviço volta a esperar o próximo plano. Ele para com `voila stop` ou, se o
-   `voila.yaml` pedir, depois de `idle_exit_minutes` sem pipeline.
+8. O serviço volta a esperar o próximo plano e só para com `voila stop`.
 
 O Voilà roda na mesma máquina do pipeline e com o mesmo fuso horário (`TZ`). Ele confere em
 `/proc` se o processo do pipeline está vivo, e um processo de outra máquina parece encerrado.
@@ -127,34 +126,30 @@ Sem `-config`, o Voilà procura `voila.yaml` na pasta atual. A página fica em
 ### voila.yaml
 
 ```yaml
-# Raiz onde ficam os stores dos pipelines
-root: /dados/stores
-# Padrao do plano, relativo a raiz (padrao: */*/logger/monitor_plan.json)
-plan: "*/*/logger/monitor_plan.json"
+# Arquivo json com o plano de execucao do pipeline
+voila_pipeline_plan_file: /dados/voila/voila_pipeline_plan.json
+
 # Pasta do historico, fora dos stores
-history: /dados/voila/history
-# Endereco da pagina (padrao: 127.0.0.1:8765)
+voila_historical_dir: /dados/voila/historical
+
+# Pasta para log do voila
+voila_log_file: /dados/voila/log
+
+# Endereco da pagina (padrao: 127.0.0.1)
 host: 127.0.0.1
+
+# Porta da pagina (padrao: 8765)
 port: 8765
-# Intervalo da varredura, em segundos (padrao: 2)
-scan_seconds: 2
-# Minutos sem atividade ate marcar o pipeline como interrompido (padrao: 30)
-inactive_minutes: 30
-# Minutos sem pipeline ate o servico encerrar; 0 mantem no ar (padrao: 0)
-idle_exit_minutes: 0
-# Arquivos do servico (padrao: voila.pid e voila.log, ao lado do voila.yaml)
-pid_file: /dados/voila/voila.pid
-log_file: /dados/voila/voila.log
 ```
 
-`root` e `history` são obrigatórios. Caminhos relativos são lidos a partir da pasta do
+As três primeiras chaves são obrigatórias. A pasta de log recebe `voila.log` e `voila.pid`. Caminhos relativos são lidos a partir da pasta do
 `voila.yaml`.
 
-### monitor_plan.json
+### Plano do pipeline
 
 O plano descreve o pipeline: identificação, serviços exibidos no cabeçalho, onde ler cada
-fonte e os passos com fase, etapa e dependências. Ele fica no store, no caminho indicado por
-`plan`, e só traz o que o store não tem.
+fonte e os passos com fase, etapa e dependências. Ele é gravado no arquivo
+`voila_pipeline_plan_file`, e `STORE` diz onde está o store do pipeline.
 
 ```json
 {

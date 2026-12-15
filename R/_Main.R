@@ -6,7 +6,7 @@ library(targets)
 tar_config_set(script = file.path(getwd(), "_targets.R"))
 source("_Setup.R")
 
-# Raiz dos stores, a mesma do root do voila.yaml
+# Raiz dos stores
 storeRoot <- commandArgs(trailingOnly = TRUE)[1L]
 
 # Identificador da execucao, que agrupa as unidades no historico do Voila
