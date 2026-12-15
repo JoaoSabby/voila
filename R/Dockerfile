@@ -1,0 +1,32 @@
+# Imagem de teste do Voila: Oracle Linux 10 com R, o pipeline de teste desta pasta e o
+# binario voila. Construir na raiz do repositorio:
+#   docker build -f R/Dockerfile -t voila-teste .
+#   docker run --rm -p 8765:8765 voila-teste
+# e abrir http://127.0.0.1:8765
+
+# Imagem base, trocavel para um espelho interno
+ARG BASE_IMAGE=oraclelinux:10
+
+# Compila o voila com as dependencias da pasta vendor
+FROM golang:1.26 AS voila
+WORKDIR /src
+COPY . .
+RUN CGO_ENABLED=0 go build -mod=vendor -o /voila ./cmd/voila
+
+# Oracle Linux 10 com o R da Posit e os pacotes binarios do P3M
+FROM ${BASE_IMAGE}
+ARG R_VERSION=4.6.2
+RUN dnf install -y oracle-epel-release-el10 \
+ && dnf config-manager --enable ol10_codeready_builder \
+ && dnf install -y "https://cdn.posit.co/r/rhel-10/pkgs/R-${R_VERSION}-1-1.x86_64.rpm" \
+ && dnf install -y libuv glpk \
+ && dnf clean all \
+ && ln -s "/opt/R/${R_VERSION}/bin/R" /usr/local/bin/R \
+ && ln -s "/opt/R/${R_VERSION}/bin/Rscript" /usr/local/bin/Rscript
+COPY R/install_packages.R /tmp/install_packages.R
+RUN Rscript /tmp/install_packages.R && rm /tmp/install_packages.R
+COPY --from=voila /voila /usr/local/bin/voila
+COPY R /app
+WORKDIR /app
+EXPOSE 8765
+CMD ["bash", "/app/run_test.sh"]

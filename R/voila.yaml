@@ -1,0 +1,10 @@
+# Configuracao do Voila no conteiner de teste
+root: /stores
+plan: "*/*/logger/monitor_plan.json"
+history: /voila/history
+host: 0.0.0.0
+port: 8765
+scan_seconds: 2
+inactive_minutes: 30
+pid_file: /voila/voila.pid
+log_file: /voila/voila.log
