@@ -69,8 +69,13 @@ func TestReadTargetsStore(t *testing.T) {
 	if err != nil || pid != 4242 || created != wantCreated+755 {
 		t.Fatalf("pid %d criado %d %v", pid, created, err)
 	}
-	if !IsProcessAlive(os.Getpid()) || IsProcessAlive(0) {
+	now := time.Now().UnixMilli()
+	if !IsProcessAlive(os.Getpid(), 0) || IsProcessAlive(0, 0) || !IsProcessAlive(os.Getpid(), now) {
 		t.Fatal("IsProcessAlive errado")
+	}
+	// Pid herdado: o processo nasceu bem depois do inicio do pipeline
+	if IsProcessAlive(os.Getpid(), now-time.Hour.Milliseconds()) {
+		t.Fatal("pid de outro programa tomado como o do pipeline")
 	}
 	empty, err := ReadProgress(t.TempDir())
 	if err != nil || len(empty) != 0 {
@@ -106,7 +111,8 @@ func TestTailIncrementalAndTruncate(t *testing.T) {
 func TestReadLogAndTime(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pipeline.log")
 	write(t, path, `{"LOG_TIME":"2026-12-15 07:00:01.250","OPERATION":"A","BLOCK":"b"}`+"\nnao json\n"+`{"LOG_TIME":"2026-12-15T07:00:02Z"}`+"\n")
-	lines, err := ReadLog(NewTail(path))
+	log := NewLog(path)
+	lines, err := log.Read()
 	if err != nil || len(lines) != 2 {
 		t.Fatalf("%v %v", lines, err)
 	}
@@ -116,6 +122,17 @@ func TestReadLogAndTime(t *testing.T) {
 	}
 	if lines[1]["_t"] != time.Date(2026, 12, 15, 7, 0, 2, 0, time.UTC).UnixMilli() {
 		t.Fatal("RFC 3339 nao lido")
+	}
+	// Linha nova: so ela e convertida; arquivo recriado menor recomeca do zero
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"LOG_TIME":"2026-12-15 07:00:03","BLOCK":"c"}` + "\n")
+	f.Close()
+	if lines, _ = log.Read(); len(lines) != 3 || lines[2]["_n"] != 3 {
+		t.Fatalf("incremental: %v", lines)
+	}
+	write(t, path, `{"BLOCK":"novo"}`+"\n")
+	if lines, _ = log.Read(); len(lines) != 1 || lines[0]["BLOCK"] != "novo" {
+		t.Fatalf("recriado: %v", lines)
 	}
 }
 

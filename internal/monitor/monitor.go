@@ -87,7 +87,10 @@ func (m *Monitor) Run(ctx context.Context) error {
 			m.scan()
 		case e := <-events:
 			m.follow(watcher, e)
-			m.scan()
+			// Cada linha de log tambem gera evento: so o plano ou um arquivo novo pedem varredura
+			if isPlan, _ := filepath.Match(filepath.Base(m.cfg.Plan), filepath.Base(e.Name)); isPlan || e.Has(fsnotify.Create) {
+				m.scan()
+			}
 		case err := <-errs:
 			slog.Warn("inotify", "erro", err)
 		}

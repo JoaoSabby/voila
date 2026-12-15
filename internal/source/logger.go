@@ -3,6 +3,7 @@ package source
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -12,26 +13,47 @@ import (
 // linha na tela mesmo quando so as ultimas sao enviadas.
 type LogLine map[string]any
 
-// ReadLog le o pipeline.log pelo tail. Linha que nao e JSON e ignorada: o log pode
-// receber texto de outras bibliotecas.
-func ReadLog(t *Tail) ([]LogLine, error) {
-	lines, err := t.Lines()
+// Log le o pipeline.log pelo tail e converte cada linha uma unica vez.
+type Log struct {
+	tail   *Tail
+	resets int
+	read   int
+	lines  []LogLine
+}
+
+// NewLog cria o leitor do log, que pode ainda nao existir.
+func NewLog(path string) *Log {
+	return &Log{tail: NewTail(path)}
+}
+
+// Path devolve o caminho lido.
+func (l *Log) Path() string {
+	return l.tail.Path()
+}
+
+// Read devolve todas as linhas lidas ate agora, numa copia que o chamador pode alterar.
+// Linha que nao e JSON e ignorada: o log pode receber texto de outras bibliotecas.
+func (l *Log) Read() ([]LogLine, error) {
+	raw, err := l.tail.Lines()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]LogLine, 0, len(lines))
-	for n, line := range lines {
-		var l LogLine
-		if json.Unmarshal(line, &l) != nil {
+	if l.tail.resets != l.resets {
+		l.resets, l.read, l.lines = l.tail.resets, 0, nil
+	}
+	for n := l.read; n < len(raw); n++ {
+		var line LogLine
+		if json.Unmarshal(raw[n], &line) != nil {
 			continue
 		}
-		l["_n"] = n
-		if ms, ok := ParseLogTime(fmt.Sprint(l["LOG_TIME"])); ok {
-			l["_t"] = ms
+		line["_n"] = n
+		if ms, ok := ParseLogTime(fmt.Sprint(line["LOG_TIME"])); ok {
+			line["_t"] = ms
 		}
-		out = append(out, l)
+		l.lines = append(l.lines, line)
 	}
-	return out, nil
+	l.read = len(raw)
+	return slices.Clone(l.lines), nil
 }
 
 // ParseLogTime aceita "AAAA-MM-DD HH:MM:SS[.fff]" (hora local, como grava o logger

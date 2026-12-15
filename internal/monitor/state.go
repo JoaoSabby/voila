@@ -61,7 +61,7 @@ type active struct {
 	planPath  string
 	planMod   time.Time
 	plan      source.Plan
-	log       *source.Tail
+	log       *source.Log
 	events    *source.Tail
 	telemetry *source.Telemetry
 	saved     string
@@ -73,7 +73,7 @@ func newActive(path string, mod time.Time, plan source.Plan) *active {
 		planPath:  path,
 		planMod:   mod,
 		plan:      plan,
-		log:       source.NewTail(plan.Path(plan.Sources.Logger)),
+		log:       source.NewLog(plan.Path(plan.Sources.Logger)),
 		events:    source.NewTail(plan.Path(plan.Sources.Events)),
 		telemetry: source.NewTelemetry(plan.Path(plan.Sources.Telemetry)),
 	}
@@ -98,7 +98,7 @@ func (a *active) read(now time.Time, inactive time.Duration) (*Pipeline, error) 
 	if err != nil {
 		return nil, err
 	}
-	if p.Log, err = source.ReadLog(a.log); err != nil {
+	if p.Log, err = a.log.Read(); err != nil {
 		return nil, err
 	}
 	if p.Telemetry, err = a.telemetry.Read(telemetryPoints); err != nil {
@@ -118,8 +118,8 @@ func (a *active) read(now time.Time, inactive time.Duration) (*Pipeline, error) 
 		p.Log = p.Log[len(p.Log)-maxLogLines:]
 	}
 	last := a.lastActivity()
-	p.Status = status(a.plan, p.Steps, pid, now.Sub(last) > inactive)
-	p.Started = a.started(p)
+	p.Status = status(a.plan, p.Steps, pid, created, now.Sub(last) > inactive)
+	p.Started = a.started(p, created)
 	end := now
 	if p.Status != StatusRunning {
 		end = last
@@ -130,7 +130,7 @@ func (a *active) read(now time.Time, inactive time.Duration) (*Pipeline, error) 
 }
 
 // status decide o estado do pipeline pelos estados dos passos.
-func status(plan source.Plan, steps map[string]string, pid int, isQuiet bool) string {
+func status(plan source.Plan, steps map[string]string, pid int, created int64, isQuiet bool) string {
 	final, running, errored := 0, false, false
 	for _, s := range plan.Steps {
 		switch steps[s.Step] {
@@ -144,7 +144,7 @@ func status(plan source.Plan, steps map[string]string, pid int, isQuiet bool) st
 		}
 	}
 	// No erro, o targets encerra os outros workers sem gravar o estado final deles
-	dead := pid > 0 && !source.IsProcessAlive(pid)
+	dead := pid > 0 && !source.IsProcessAlive(pid, created)
 	switch {
 	case errored && (!running || dead):
 		return StatusError
@@ -160,9 +160,13 @@ func status(plan source.Plan, steps map[string]string, pid int, isQuiet bool) st
 	return StatusRunning
 }
 
-// started e o primeiro instante conhecido: log, telemetria ou o proprio plano.
-func (a *active) started(p *Pipeline) int64 {
+// started e o primeiro instante conhecido: inicio do processo do targets, log, telemetria
+// ou o proprio plano.
+func (a *active) started(p *Pipeline, created int64) int64 {
 	first := a.planMod.UnixMilli()
+	if created > 0 {
+		first = min(first, created)
+	}
 	for _, l := range p.Log {
 		if t, ok := l["_t"].(int64); ok && t < first {
 			first = t
