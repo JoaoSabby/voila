@@ -12,6 +12,23 @@
   const sql1 = (q) => hljs.highlight(String(q).replace(/\s+/g, " "), {language: "sql"}).value;
   const firstLine = (t) => String(t ?? "").split("\n")[0];
 
+  // Redesenho a cada segundo troca so o que mudou: os elementos continuam os mesmos e as
+  // animacoes e transicoes nao recomecam, o que fazia a tela piscar
+  const sync = (to, from) => {
+    const old = [...to.childNodes], next = [...from.childNodes];
+    next.forEach((n, k) => {
+      const o = old[k];
+      if(!o) return to.appendChild(n);
+      if(o.nodeType !== n.nodeType || o.nodeName !== n.nodeName) return to.replaceChild(n, o);
+      if(n.nodeType !== 1){ if(o.data !== n.data) o.data = n.data; return; }
+      [...o.attributes].forEach((a) => { if(!n.hasAttribute(a.name)) o.removeAttribute(a.name); });
+      [...n.attributes].forEach((a) => { if(o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value); });
+      sync(o, n);
+    });
+    old.slice(next.length).forEach((o) => o.remove());
+  };
+  Object.defineProperty(Element.prototype, "html", {set(v){ const t = document.createElement("template"); t.innerHTML = v; sync(this, t.content); }});
+
   // Icones (tracos no estilo Lucide), embutidos
   const P = {
     done: '<circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/>',
@@ -113,13 +130,13 @@
   // Cabecalho
   function drawHeader(){
     const plan = unit.plan, [st, text] = STATUS[unit.status] || STATUS.running;
-    $("process").innerHTML = esc(plan.PROCESS) + (histFile ? ` · <span class="snap">retrato · <a href="./">voltar ao vivo</a></span>` : "");
-    $("pipeline").innerHTML = `${esc(plan.PIPELINE)} <span>${esc(plan.DETAIL)}</span>`;
-    $("state").innerHTML = badge(st, text); $("state").title = "";
-    $("segs").innerHTML = ops.map((o) => `<i class="${o.s}" title="${esc(o.OPERATION)}"></i>`).join("");
-    $("tally").innerHTML = ["done", "pass", "run", "fail", "next", "wait", "skip"].filter((s) => count(s)).map((s) => badge(s, `${count(s)} ${LABEL[s]}`)).join("");
+    $("process").html = esc(plan.PROCESS) + (histFile ? ` · <span class="snap">retrato · <a href="./">voltar ao vivo</a></span>` : "");
+    $("pipeline").html = `${esc(plan.PIPELINE)} <span>${esc(plan.DETAIL)}</span>`;
+    $("state").html = badge(st, text); $("state").title = "";
+    $("segs").html = ops.map((o) => `<i class="${o.s}" title="${esc(o.OPERATION)}"></i>`).join("");
+    $("tally").html = ["done", "pass", "run", "fail", "next", "wait", "skip"].filter((s) => count(s)).map((s) => badge(s, `${count(s)} ${LABEL[s]}`)).join("");
     $("clock").textContent = clock(unit.elapsed);
-    $("svcs").innerHTML = (plan.SERVICES || []).map((v) => `<div class="svc" title="${esc(v.NAME)} ${esc(v.VERSION)}: ${esc(v.STATE)}">${ic(v.KIND)}<b>${esc(v.NAME)}<span>${esc(v.VERSION)}</span></b><em>${esc(v.STATE)}</em></div>`).join("");
+    $("svcs").html = (plan.SERVICES || []).map((v) => `<div class="svc" title="${esc(v.NAME)} ${esc(v.VERSION)}: ${esc(v.STATE)}">${ic(v.KIND)}<b>${esc(v.NAME)}<span>${esc(v.VERSION)}</span></b><em>${esc(v.STATE)}</em></div>`).join("");
   }
 
   // Nucleos fisicos por no NUMA, lidos pelo Voilà de /proc/stat e /proc/cpuinfo
@@ -152,12 +169,12 @@
           `<div class="crumb">${esc(o.PHASE)} › ${esc(o.STAGE)}</div><div class="doing">${doing}</div>${meters}</div>`;
       }).join("");
       const par = running.length > 1 ? `<span class="par">· ${running.length} em paralelo</span>` : "";
-      $("now").innerHTML = `<div class="lanes"><h3>${ic("lanes")}Executando agora ${par}<span class="aside">${running.length} de ${workers} workers ocupados</span></h3>` +
+      $("now").html = `<div class="lanes"><h3>${ic("lanes")}Executando agora ${par}<span class="aside">${running.length} de ${workers} workers ocupados</span></h3>` +
         `<div class="slots" style="grid-template-columns:repeat(${workers}, minmax(0, 1fr))">${slots}</div></div>` + coresPanel();
       return;
     }
     if(unit.status === "running"){
-      $("now").innerHTML = `<div class="end"><svg class="i spin" viewBox="0 0 24 24">${P.run}</svg><h2>Preparando o próximo passo</h2><p>Nenhuma operação em execução neste instante.</p></div>` + coresPanel();
+      $("now").html = `<div class="end"><svg class="i spin" viewBox="0 0 24 24">${P.run}</svg><h2>Preparando o próximo passo</h2><p>Nenhuma operação em execução neste instante.</p></div>` + coresPanel();
       return;
     }
     const withTel = ops.filter((o) => o.tel), rows = ops.reduce((a, o) => a + (o.i?.rows || 0), 0);
@@ -167,7 +184,7 @@
       (withTel.length ? `<div class="fact cpu"><b class="num">${dec(withTel.reduce((a, o) => a + o.tel.core, 0) / withTel.length / 100)}</b><em>CPU média, núcleos</em></div>` +
       `<div class="fact mem"><b class="num">${dec(peakMax / 1024)} GB</b><em>pico de memória</em></div>` : "") + `</div>`;
     const f = ops.find((o) => o.s === "fail");
-    $("now").innerHTML = f
+    $("now").html = f
       ? `<div class="end fail">${ic("alert")}<h2>${esc(f.OPERATION)} falhou</h2><p>${esc(firstLine(errorText(f)))}</p>${facts}</div>`
       : unit.status === "interrupted" ? `<div class="end fail">${ic("alert")}<h2>Pipeline interrompido</h2><p>O processo parou sem concluir: ${count("done")} operações concluídas de ${ops.length}.</p>${facts}</div>`
       : firstCancel() ? `<div class="end pass">${ic("flag")}<h2>Pipeline concluído sem carga</h2><p>${esc(cancelReason())}. ${count("done")} operações executadas e ${count("pass")} puladas em ${clock(unit.elapsed)}.</p>${facts}</div>`
@@ -195,7 +212,7 @@
   function drawFlow(){
     const phases = [...new Set(ops.map((o) => o.PHASE))];
     const peakMax = Math.max(1, ...ops.filter((o) => o.tel).map((o) => o.tel.peak));
-    $("grid").innerHTML = phases.map((ph, k) => {
+    $("grid").html = phases.map((ph, k) => {
       const l = ops.filter((o) => o.PHASE === ph), st = phaseState(l), d = l.filter(ended).length;
       // Passo pulado traz no meta o tempo da rodada anterior e fica fora da soma
       const pd = l.reduce((a, o) => a + (o.timed && ["done", "run", "fail"].includes(o.s) ? o.secs || 0 : 0), 0);
@@ -207,7 +224,7 @@
         stages.map((sg) => `<div class="stg">${esc(sg)}</div>${l.filter((o) => o.STAGE === sg).map((o) => row(o, peakMax)).join("")}`).join("") + `</div>`;
     }).join("");
     // Trilha de fases: uma bolinha por fase, clique leva a fase
-    $("trail").innerHTML = phases.map((ph) => {
+    $("trail").html = phases.map((ph) => {
       const l = ops.filter((o) => o.PHASE === ph), st = phaseState(l);
       const strip = (n) => ic(n).replace('<circle cx="12" cy="12" r="10"/>', "");
       const mark = st === "run" ? ic("run", "spin") : ["done", "pass", "fail"].includes(st) ? strip(st) : "";
@@ -283,7 +300,7 @@
     if(!o){ closeDetail(); return; }
     const dep = (x) => `<div class="dep" data-s="${x.s}">${icon(x.s)}<span>${esc(x.OPERATION)}</span></div>`;
     const rows = o.i?.rows || 0;
-    $("drawer").innerHTML = `<div class="dr-head"><span class="crumb">${esc(o.PHASE)} › ${esc(o.STAGE)} · alvo ${esc(o.STEP)}</span><b>${icon(o.s)}${esc(o.OPERATION)} ${badge(o.s)}</b></div><div class="dr-body">` +
+    $("drawer").html = `<div class="dr-head"><span class="crumb">${esc(o.PHASE)} › ${esc(o.STAGE)} · alvo ${esc(o.STEP)}</span><b>${icon(o.s)}${esc(o.OPERATION)} ${badge(o.s)}</b></div><div class="dr-body">` +
       (o.tel ? `<div class="kpis"><div class="kpi"><b class="num">${dur(o.secs || 0)}</b><em>tempo</em></div><div class="kpi mem"><b class="num">${dec(o.tel.peak / 1024)} GB</b><em>pico de RAM</em></div>` +
         `<div class="kpi cpu"><b class="num">${dec(o.tel.core / 100)}</b><em>CPU média, núcleos</em></div><div class="kpi"><b class="num">${int(rows)}</b><em>linhas no SQL</em></div></div>` +
         `<div class="chart"><h4>Consumo ao longo da operação<span class="lg" style="color:var(--cpu)"><i style="background:var(--cpu)"></i>CPU, núcleos</span><span class="lg" style="color:var(--mem)"><i style="background:var(--mem)"></i>RAM</span></h4>${chart(o)}</div>`
@@ -314,11 +331,11 @@
     const n = {all: log.length, blk: 0, sql: 0, err: 0};
     log.forEach((r) => n[kind(r)]++);
     $("log-file").textContent = unit.logFile || "";
-    $("tabs").innerHTML = TABS.map(([k, t]) => `<button data-k="${k}" class="${k === tab ? "on" : ""} ${k === "err" && n.err ? "err" : ""}">${t} ${n[k]}</button>`).join("");
+    $("tabs").html = TABS.map(([k, t]) => `<button data-k="${k}" class="${k === tab ? "on" : ""} ${k === "err" && n.err ? "err" : ""}">${t} ${n[k]}</button>`).join("");
     const body = $("log-body"), stick = body.scrollTop + body.clientHeight >= body.scrollHeight - 4;
     const lines = log.map((r, k) => ({r, k: r._n ?? k})).filter(({r}) => tab === "all" || kind(r) === tab);
     body.classList.toggle("has-open", opened != null);
-    body.innerHTML = lines.map(({r, k}) => {
+    body.html = lines.map(({r, k}) => {
       const t = kind(r);
       const tx = t === "err" ? esc(firstLine(r.ERROR_MESSAGE)) : t === "sql" ? `<code>${sql1(r.SQL)}</code>` : esc(r.BLOCK ?? r.msg ?? "");
       const lv = t === "err" ? badge("fail", "ERRO") : t === "sql" ? `<span class="badge b-run">${ic("sql")}SQL</span>` : r.LOG_LEVEL === "WARN" ? `<span class="badge b-next">${ic("alert")}AVISO</span>` : `<span class="badge b-wait">${ic("block")}BLOCO</span>`;
@@ -341,7 +358,7 @@
   }
   function openHistory(){
     detail = null;
-    $("drawer").innerHTML = `<div class="dr-head"><span class="crumb">Histórico</span><b>${ic("clock")}Pipelines processados</b></div><div class="dr-body">${historyList()}</div>`;
+    $("drawer").html = `<div class="dr-head"><span class="crumb">Histórico</span><b>${ic("clock")}Pipelines processados</b></div><div class="dr-body">${historyList()}</div>`;
     $("drawer").classList.add("open"); $("scrim").classList.add("open");
   }
 
@@ -351,8 +368,8 @@
     $("waiting").hidden = false;
     $("process").textContent = "Voilà " + (S.voila || "");
     $("pipeline").textContent = "Aguardando pipeline";
-    ["state", "svcs", "segs", "tally", "clock"].forEach((id) => { $(id).innerHTML = ""; });
-    $("waiting").innerHTML = `<div class="end">${ic("clock")}<h2>Aguardando pipeline</h2><p>Nenhum plano encontrado na raiz dos stores. O Voilà troca para o pipeline assim que o primeiro nó gravar o plano.</p></div>` +
+    ["state", "svcs", "segs", "tally", "clock"].forEach((id) => { $(id).html = ""; });
+    $("waiting").html = `<div class="end">${ic("clock")}<h2>Aguardando pipeline</h2><p>Nenhum plano encontrado na raiz dos stores. O Voilà troca para o pipeline assim que o primeiro nó gravar o plano.</p></div>` +
       `<div class="lanes"><h3>${ic("flag")}Processados</h3>${historyList()}</div>`;
   }
 
@@ -408,11 +425,11 @@
     // Falha ao desenhar nao e falta de conexao: aparece como erro da tela, com o motivo
     if(ok){
       try { render(); applyShortcuts(); }
-      catch(e){ console.error(e); $("state").innerHTML = badge("fail", "ERRO NA TELA"); $("state").title = String(e); }
+      catch(e){ console.error(e); $("state").html = badge("fail", "ERRO NA TELA"); $("state").title = String(e); }
     }
     failures = ok ? 0 : failures + 1;
     if(failures >= 3){
-      $("state").innerHTML = badge("fail", "SEM CONEXÃO");
+      $("state").html = badge("fail", "SEM CONEXÃO");
       $("state").title = "O Voilà não responde; a tela mostra a última leitura.";
     }
     setTimeout(poll, 1000);
