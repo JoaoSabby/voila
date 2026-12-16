@@ -1,4 +1,4 @@
-# Voilà
+<p align="center"><img src="docs/marca.png" alt="Voilà" width="311"></p>
 
 **Voilà** é uma ferramenta de monitoramento de pipelines em grafo acíclico dirigido (DAG),
 escrita em Go. Ela acompanha, em uma página web, cada operação de um pipeline enquanto ele
