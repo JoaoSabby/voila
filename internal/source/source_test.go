@@ -1,6 +1,7 @@
 package source
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -205,6 +206,25 @@ func TestReadObject(t *testing.T) {
 }
 
 // Instante marcado como UTC aparece na hora local, como no log; sem a marca, como gravado
+// Retorno sem linhas: o JSON traz [] e nao null, que a tela nao percorre
+func TestReadObjectEmpty(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "obj")
+	if err := parquet.WriteFile(path, []returned{}); err != nil {
+		t.Fatal(err)
+	}
+	obj, err := ReadObject(path, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(text), `"rows":[]`) {
+		t.Fatalf("retorno vazio: %s", text)
+	}
+}
+
 func TestFormatTimestamp(t *testing.T) {
 	at := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
 	value := parquet.Int64Value(at.UnixMilli())

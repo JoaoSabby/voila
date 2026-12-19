@@ -46,7 +46,8 @@ func ReadObject(path string, limit int) (obj Object, err error) {
 	}
 	schema := pf.Schema()
 	leaves := schema.Columns()
-	obj = Object{NumRows: pf.NumRows()}
+	// Listas vazias em vez de nil: no JSON saem como [], que a tela percorre sem erro
+	obj = Object{Columns: []string{}, Rows: [][]string{}, NumRows: pf.NumRows()}
 	types := make([]*format.LogicalType, len(leaves))
 	for k, p := range leaves {
 		obj.Columns = append(obj.Columns, strings.Join(p, "."))

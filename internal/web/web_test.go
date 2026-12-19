@@ -5,11 +5,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/JoaoSabby/voila/internal/config"
+	"github.com/JoaoSabby/voila/internal/host"
 	"github.com/JoaoSabby/voila/internal/monitor"
+	"github.com/JoaoSabby/voila/internal/source"
 )
 
 func TestHandlerRoutes(t *testing.T) {
@@ -39,6 +44,46 @@ func TestHandlerRoutes(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, c.url, nil))
 		if rec.Code != c.code || !strings.Contains(rec.Body.String(), c.body) {
 			t.Errorf("%s: %d %q", c.url, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// Os tipos JSDoc do app.js descrevem o mesmo JSON que o Go envia: campo renomeado, criado ou
+// retirado so de um lado quebra este teste
+func TestPageTypesMatchState(t *testing.T) {
+	script, err := assets.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	property := regexp.MustCompile(`(?m)^ +\* @property \{.+\} (\S+)`)
+	types := map[string]any{
+		"State": monitor.State{}, "Host": host.Snapshot{}, "Pipeline": monitor.Pipeline{},
+		"HistoryEntry": monitor.HistoryEntry{}, "Plan": source.Plan{}, "Service": source.Service{},
+		"Sources": source.Sources{}, "Step": source.Step{}, "Meta": source.Meta{},
+		"Series": source.Series{}, "StepObject": source.Object{},
+	}
+	for name, value := range types {
+		_, block, found := strings.Cut(string(script), "@typedef {object} "+name)
+		if !found {
+			t.Errorf("%s: tipo ausente no app.js", name)
+			continue
+		}
+		block, _, _ = strings.Cut(block, "*/")
+		var page, server []string
+		for _, m := range property.FindAllStringSubmatch(block, -1) {
+			page = append(page, m[1])
+		}
+		for field := range reflect.TypeOf(value).Fields() {
+			tag, options, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if options == "omitempty" {
+				tag = "[" + tag + "]"
+			}
+			server = append(server, tag)
+		}
+		slices.Sort(page)
+		slices.Sort(server)
+		if !slices.Equal(page, server) {
+			t.Errorf("%s: app.js %v, Go %v", name, page, server)
 		}
 	}
 }
