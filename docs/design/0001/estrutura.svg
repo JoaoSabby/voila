@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="475" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" viewBox="0 0 1000 475" role="img" aria-label="Antes e depois do repositório: R/ vira examples/targets/, a versão sai de internal/monitor para main.version e AGENTS, CONTRIBUTING e README passam a apontar para docs/ARCHITECTURE.md">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#14201f"/></marker>
+<marker id="a1o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f5872a"/></marker></defs>
+<text x="40" y="30" font-size="15" font-weight="700" fill="#14201f">Hoje (0.1.8)</text>
+<text x="600" y="30" font-size="15" font-weight="700" fill="#0f8f84">Na 1.0.0</text>
+<g font-size="13" font-family="IBM Plex Mono, Menlo, Consolas, monospace" fill="#14201f">
+<rect x="30" y="50" width="340" height="40" rx="6" fill="none" stroke="#14201f" opacity=".5"/><text x="45" y="75">R/  (pipeline targets de teste)</text>
+<rect x="30" y="110" width="340" height="40" rx="6" fill="none" stroke="#14201f" opacity=".5"/><text x="45" y="135">internal/monitor.Version</text>
+<rect x="30" y="170" width="340" height="40" rx="6" fill="none" stroke="#14201f" opacity=".5"/><text x="45" y="195">README  (único documento)</text>
+<rect x="30" y="230" width="340" height="40" rx="6" fill="none" stroke="#14201f" opacity=".5"/><text x="45" y="255">release.yml: PATCH a cada merge</text>
+<rect x="30" y="290" width="340" height="80" rx="6" fill="none" stroke="#14201f" opacity=".25" stroke-dasharray="4 4"/><text x="45" y="320">cmd/voila · internal/{config,daemon,</text><text x="45" y="342">host,monitor,source,web} · vendor/</text>
+
+<rect x="590" y="50" width="380" height="40" rx="6" fill="none" stroke="#1fbfb0" stroke-width="2"/><text x="605" y="75">examples/targets/</text>
+<rect x="590" y="110" width="380" height="40" rx="6" fill="none" stroke="#1fbfb0" stroke-width="2"/><text x="605" y="135">main.version  (cmd/voila)</text>
+<rect x="590" y="170" width="380" height="40" rx="6" fill="none" stroke="#f5872a" stroke-width="2.5"/><text x="605" y="195" font-weight="600">docs/ARCHITECTURE.md</text>
+<rect x="590" y="230" width="380" height="40" rx="6" fill="none" stroke="#1fbfb0" stroke-width="2"/><text x="605" y="255">Release Please + CHANGELOG.md</text>
+<rect x="590" y="290" width="380" height="80" rx="6" fill="none" stroke="#14201f" opacity=".25" stroke-dasharray="4 4"/><text x="605" y="320">cmd/voila · internal/…  (igual)</text><text x="605" y="342">+ ci.yml · Dependabot · modelos</text>
+</g>
+<g stroke="#14201f" stroke-width="1.5" fill="none" marker-end="url(#a1)">
+<line x1="372" y1="70" x2="586" y2="70"/><line x1="372" y1="130" x2="586" y2="130"/><line x1="372" y1="190" x2="586" y2="190"/><line x1="372" y1="250" x2="586" y2="250"/><line x1="372" y1="330" x2="586" y2="330" opacity=".4"/>
+</g>
+<g font-size="12" fill="#5a6b6a" text-anchor="middle">
+<text x="479" y="62">move de pasta</text><text x="479" y="122">-ldflags -X main.version</text><text x="479" y="182">padrões saem do README</text><text x="479" y="242">versão por commit</text><text x="479" y="322">sem mudança</text>
+</g>
+<g font-size="13" font-family="IBM Plex Mono, Menlo, Consolas, monospace" fill="#14201f">
+<rect x="420" y="410" width="120" height="36" rx="6" fill="none" stroke="#14201f"/><text x="480" y="433" text-anchor="middle">AGENTS.md</text>
+<rect x="560" y="410" width="150" height="36" rx="6" fill="none" stroke="#14201f"/><text x="635" y="433" text-anchor="middle">CONTRIBUTING.md</text>
+<rect x="730" y="410" width="110" height="36" rx="6" fill="none" stroke="#14201f"/><text x="785" y="433" text-anchor="middle">README.md</text>
+</g>
+<g stroke="#f5872a" stroke-width="2" fill="none" marker-end="url(#a1o)">
+<path d="M480 446 V460 M635 446 V460 M785 446 V460" marker-end="none"/><path d="M480 460 H985 V190 H974"/>
+</g>
+<text x="975" y="418" text-anchor="end" font-size="12" fill="#c45f0e">apontam para</text>
+</svg>

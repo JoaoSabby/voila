@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="400" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" viewBox="0 0 1000 400" role="img" aria-label="Antes: navegador consulta /api/state a cada segundo e compara o DOM. Depois: monitor Go envia o estado por /api/events (SSE) só quando muda; EventSource atualiza signals e cada componente Preact redesenha sozinho">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#14201f"/></marker>
+<marker id="a3t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1fbfb0"/></marker></defs>
+<text x="30" y="28" font-size="15" font-weight="700" fill="#14201f">Hoje</text>
+<g font-size="13" fill="#14201f" text-anchor="middle">
+<rect x="30" y="45" width="200" height="60" rx="8" fill="none" stroke="#14201f"/><text x="130" y="72" font-weight="600">monitor (Go)</text><text x="130" y="92" font-family="IBM Plex Mono, Menlo, Consolas, monospace" font-size="12">GET /api/state</text>
+<rect x="400" y="45" width="220" height="60" rx="8" fill="none" stroke="#14201f"/><text x="510" y="72" font-weight="600">navegador</text><text x="510" y="92">monta HTML em texto</text>
+<rect x="760" y="45" width="210" height="60" rx="8" fill="none" stroke="#14201f"/><text x="865" y="72" font-weight="600">compara DOM</text><text x="865" y="92">tela inteira</text>
+</g>
+<path d="M398 62 L234 62" stroke="#14201f" fill="none" marker-end="url(#a3)"/><text x="316" y="55" font-size="12" text-anchor="middle" fill="#b3261e">pergunta a cada 1 s</text>
+<path d="M234 90 L398 90" stroke="#14201f" fill="none" marker-end="url(#a3)"/><text x="316" y="84" font-size="12" text-anchor="middle" fill="#5a6b6a">estado todo</text>
+<path d="M622 75 L756 75" stroke="#14201f" fill="none" marker-end="url(#a3)"/>
+
+<line x1="30" y1="140" x2="970" y2="140" stroke="#d4dddd"/>
+<text x="30" y="175" font-size="15" font-weight="700" fill="#0f8f84">Na 1.0.0</text>
+<g font-size="13" fill="#14201f" text-anchor="middle">
+<rect x="30" y="195" width="200" height="70" rx="8" fill="none" stroke="#1fbfb0" stroke-width="2"/><text x="130" y="223" font-weight="600">monitor (Go)</text><text x="130" y="245" font-family="IBM Plex Mono, Menlo, Consolas, monospace" font-size="12">GET /api/events</text>
+<rect x="320" y="195" width="170" height="70" rx="8" fill="none" stroke="#1fbfb0" stroke-width="2"/><text x="405" y="223" font-weight="600">EventSource</text><text x="405" y="245">nativo, reconecta</text>
+<rect x="560" y="195" width="150" height="70" rx="8" fill="none" stroke="#f5872a" stroke-width="2.5"/><text x="635" y="223" font-weight="600">signals</text><text x="635" y="245">um por parte</text>
+</g>
+<path d="M232 230 L316 230" stroke="#1fbfb0" stroke-width="2" fill="none" marker-end="url(#a3t)"/><text x="274" y="222" font-size="12" text-anchor="middle" fill="#0f8f84">só se mudou</text><text x="274" y="285" font-size="12" text-anchor="middle" fill="#5a6b6a">vida a cada 15 s</text>
+<path d="M492 230 L556 230" stroke="#14201f" fill="none" marker-end="url(#a3)"/>
+<g font-size="12" fill="#14201f" text-anchor="middle">
+<rect x="780" y="180" width="190" height="24" rx="4" fill="none" stroke="#14201f" opacity=".6"/><text x="875" y="197">cabeçalho</text>
+<rect x="780" y="208" width="190" height="24" rx="4" fill="none" stroke="#f5872a" stroke-width="2"/><text x="875" y="225" font-weight="600">agora · fases · trilha</text>
+<rect x="780" y="236" width="190" height="24" rx="4" fill="none" stroke="#14201f" opacity=".6"/><text x="875" y="253">log</text>
+<rect x="780" y="264" width="190" height="24" rx="4" fill="none" stroke="#14201f" opacity=".6"/><text x="875" y="281">detalhe · processados</text>
+</g>
+<path d="M712 230 L776 220" stroke="#f5872a" stroke-width="2" fill="none" marker-end="url(#a3)"/>
+<text x="875" y="310" font-size="12" text-anchor="middle" fill="#5a6b6a">só o componente lido redesenha</text>
+<rect x="30" y="330" width="940" height="50" rx="8" fill="none" stroke="#14201f" opacity=".35" stroke-dasharray="4 4"/>
+<text x="500" y="352" font-size="13" text-anchor="middle" fill="#14201f">Tudo embutido no binário: preact 11.3.0 · @preact/signals 2.12.0 · htm 3.1.1 em assets/vendor, nomes por importmap</text>
+<text x="500" y="370" font-size="12" text-anchor="middle" fill="#5a6b6a">sem npm, sem bundler, sem internet · cerca de 15 KB comprimido · /api/state continua para retratos e testes</text>
+</svg>
