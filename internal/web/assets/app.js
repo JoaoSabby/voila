@@ -230,16 +230,13 @@
       const mark = st === "run" ? ic("run", "spin") : ["done", "pass", "fail"].includes(st) ? strip(st) : "";
       return `<div class="tr ${st}" data-ph="${esc(ph)}"><i class="dot">${mark}</i><b>${esc(ph)}</b><span>${l.filter(ended).length}/${l.length}</span></div>`;
     }).join("");
-    // Fase que abre uma nova linha nao tem seta a esquerda
-    const cards = [...document.querySelectorAll(".phase")];
-    cards.forEach((c, k) => { if(k > 0 && c.offsetTop > cards[k - 1].offsetTop) c.classList.add("row-start"); });
     // A fase atual vai para o centro so quando muda
     const current = document.querySelector('.phase[data-s="run"], .phase[data-s="fail"]');
     const name = current?.querySelector(".ph-name").textContent || null;
     if(current && name !== lastCurrent){
       const flow = $("flow");
       flow.style.scrollBehavior = "auto";
-      flow.scrollTop = current.offsetTop - (flow.clientHeight - Math.min(current.offsetHeight, flow.clientHeight)) / 2;
+      flow.scrollLeft = current.offsetLeft - (flow.clientWidth - Math.min(current.offsetWidth, flow.clientWidth)) / 2;
       flow.style.scrollBehavior = "";
     }
     lastCurrent = name;
@@ -389,7 +386,7 @@
     const t = e.target.closest(".tr");
     if(!t) return;
     const c = [...document.querySelectorAll(".phase")].find((p) => p.querySelector(".ph-name").textContent === t.dataset.ph);
-    if(c) $("flow").scrollTop = c.offsetTop - 20;
+    if(c) $("flow").scrollLeft = c.offsetLeft - 20;
   });
   $("flow").addEventListener("mouseover", (e) => { const r = e.target.closest(".op"); if(r) focus(r.dataset.step); });
   $("flow").addEventListener("mouseleave", () => focus(null));

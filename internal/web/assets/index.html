@@ -48,7 +48,7 @@
   body.v-escuro .bars i b.hot { background: #d9a24e; } body.v-escuro .bars i b.max { background: #e07070; }
 
   /* Variacao compacta: uma linha por operacao, colunas estreitas */
-  body.v-compacto .grid { grid-template-columns: repeat(auto-fill, 250px); gap: 14px 34px; }
+  body.v-compacto .grid { grid-auto-columns: 250px; gap: 14px 34px; }
   body.v-compacto .phase::before { left: -30px; width: 18px; } body.v-compacto .phase::after { left: -13px; }
   body.v-compacto .ph-sub, body.v-compacto .op .mb { display: none; }
   body.v-compacto .op { padding: 3px 8px 3px 10px; }
@@ -173,13 +173,13 @@
   .fact.cpu { background: var(--cpu-bg); color: var(--cpu); } .fact.mem { background: var(--mem-bg); color: var(--mem); }
   .fact.cpu em, .fact.mem em { color: inherit; opacity: .8; }
 
-  /* Fases lado a lado, com seta entre elas; rolagem vertical quando nao cabem */
-  .flow { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scroll-behavior: smooth; padding: 4px 4px 10px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, 300px); gap: 18px 46px; justify-content: center; align-items: start; }
+  /* Fases lado a lado numa unica linha, com seta entre elas; rolagem horizontal quando nao cabem */
+  .flow { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: auto; scroll-behavior: smooth; padding: 4px 4px 10px; }
+  .grid { display: grid; grid-auto-flow: column; grid-auto-columns: 300px; gap: 18px 46px; justify-content: safe center; align-items: start; }
   .phase { position: relative; background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding-bottom: 6px; }
   .phase::before { content: ""; position: absolute; left: -38px; top: 22px; width: 26px; height: 2px; background: #cfd5dd; }
   .phase::after { content: ""; position: absolute; left: -14px; top: 17px; border: 6px solid transparent; border-left: 9px solid #cfd5dd; }
-  .phase.first::before, .phase.first::after, .phase.row-start::before, .phase.row-start::after { display: none; }
+  .phase.first::before, .phase.first::after { display: none; }
   .phase.arrow-done::before { background: var(--done); } .phase.arrow-done::after { border-left-color: var(--done); }
   .phase.arrow-run::before { background: repeating-linear-gradient(90deg, var(--run) 0 6px, transparent 6px 10px); background-size: 20px 2px; animation: flow .8s linear infinite; }
   .phase.arrow-run::after { border-left-color: var(--run); }
