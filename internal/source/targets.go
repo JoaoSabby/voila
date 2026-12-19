@@ -39,11 +39,9 @@ func ReadMeta(store string) (map[string]Meta, error) {
 		if len(f) < 18 {
 			return
 		}
-		seconds, _ := strconv.ParseFloat(f[15], 64)
-		bytes, _ := strconv.ParseFloat(f[9], 64)
 		out[f[0]] = Meta{
-			Seconds:  seconds,
-			Bytes:    bytes,
+			Seconds:  parseNumber(f[15]),
+			Bytes:    parseNumber(f[9]),
 			Format:   f[10],
 			Time:     f[7],
 			Warnings: f[16],
@@ -51,6 +49,15 @@ func ReadMeta(store string) (map[string]Meta, error) {
 		}
 	})
 	return out, err
+}
+
+// parseNumber devolve zero para "NA", texto, NaN e infinito, que o JSON nao representa.
+func parseNumber(text string) float64 {
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil || !isFinite(value) {
+		return 0
+	}
+	return value
 }
 
 // ReadProcess le em meta/process o pid do tar_make e o instante em que o processo

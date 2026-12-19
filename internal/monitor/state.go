@@ -39,6 +39,7 @@ type State struct {
 	Host     host.Snapshot  `json:"host"`
 	Pipeline *Pipeline      `json:"pipeline"`
 	History  []HistoryEntry `json:"history"`
+	Failures []string       `json:"failures,omitempty"` // fontes com falha, mostradas com o ultimo valor
 }
 
 // Pipeline e o estado de um pipeline; e tambem o conteudo do retrato no historico.
@@ -64,8 +65,17 @@ type active struct {
 	log       *source.Log
 	events    *source.Tail
 	telemetry *source.Telemetry
+	process   process
+	failed    failures
 	saved     string
+	isPartial bool // retrato gravado com alguma fonte em falha; refeito quando ela volta
 	last      *Pipeline
+}
+
+// process identifica o processo do targets; created em milissegundos, zero quando nao ha.
+type process struct {
+	pid     int
+	created int64
 }
 
 func newActive(path string, mod time.Time, plan source.Plan) *active {
@@ -76,49 +86,67 @@ func newActive(path string, mod time.Time, plan source.Plan) *active {
 		log:       source.NewLog(plan.Path(plan.Sources.Logger)),
 		events:    source.NewTail(plan.Path(plan.Sources.Events)),
 		telemetry: source.NewTelemetry(plan.Path(plan.Sources.Telemetry)),
+		failed:    failures{},
 	}
 }
 
-// read le todas as fontes e monta o estado.
-func (a *active) read(now time.Time, inactive time.Duration) (*Pipeline, error) {
+// read le cada fonte em separado e monta o estado: a que falha fica com o ultimo valor lido.
+// Devolve nil enquanto os estados dos passos nunca foram lidos.
+func (a *active) read(now time.Time, inactive time.Duration) *Pipeline {
+	before := a.last
+	if before == nil {
+		before = &Pipeline{Status: StatusRunning}
+	}
 	p := &Pipeline{Plan: a.plan, PlanPath: a.planPath, LogFile: a.log.Path()}
-	var err error
-	pid, created := 0, int64(0)
+	isCurrent := false
 	if a.plan.Sources.Adapter == source.AdapterEvents {
-		p.Steps, p.Meta, err = source.ReadEvents(a.events)
+		// Estados e metadados vem do mesmo arquivo
+		p.Meta = before.Meta
+		p.Steps, isCurrent = keep(a.failed, "eventos", before.Steps, func() (map[string]string, error) {
+			steps, meta, err := source.ReadEvents(a.events)
+			if err == nil {
+				p.Meta = meta
+			}
+			return steps, err
+		})
 	} else {
-		p.Steps, err = source.ReadProgress(a.plan.Store)
-		if err == nil {
-			p.Meta, err = source.ReadMeta(a.plan.Store)
-		}
-		if err == nil {
-			pid, created, err = source.ReadProcess(a.plan.Store)
-		}
+		a.process, _ = keep(a.failed, "processo", a.process, func() (process, error) {
+			pid, created, err := source.ReadProcess(a.plan.Store)
+			return process{pid, created}, err
+		})
+		p.Steps, isCurrent = keep(a.failed, "progresso", before.Steps, func() (map[string]string, error) {
+			return source.ReadProgress(a.plan.Store)
+		})
+		p.Meta, _ = keep(a.failed, "metadados", before.Meta, func() (map[string]source.Meta, error) {
+			return asJSON(source.ReadMeta(a.plan.Store))
+		})
 	}
-	if err != nil {
-		return nil, err
-	}
-	if p.Log, err = a.log.Read(); err != nil {
-		return nil, err
-	}
-	if p.Telemetry, err = a.telemetry.Read(telemetryPoints); err != nil {
-		return nil, err
+	if p.Steps == nil {
+		return nil
 	}
 	// Reexecucao no mesmo store: log e telemetria de rodadas anteriores ficam de fora.
 	// O LOG_TIME tem so segundos, por isso o corte e no segundo do inicio do processo.
-	if created > 0 {
-		since := created / 1000 * 1000
-		p.Log = slices.DeleteFunc(p.Log, func(l source.LogLine) bool {
+	created := a.process.created
+	since := created / 1000 * 1000
+	p.Log, _ = keep(a.failed, "log", before.Log, func() ([]source.LogLine, error) {
+		lines, err := a.log.Read()
+		lines = slices.DeleteFunc(lines, func(l source.LogLine) bool {
 			t, ok := l["_t"].(int64)
 			return ok && t < since
 		})
-		maps.DeleteFunc(p.Telemetry, func(_ string, s source.Series) bool { return s.Start < since })
-	}
-	if len(p.Log) > maxLogLines {
-		p.Log = p.Log[len(p.Log)-maxLogLines:]
-	}
+		return lines[max(0, len(lines)-maxLogLines):], err
+	})
+	p.Telemetry, _ = keep(a.failed, "telemetria", before.Telemetry, func() (map[string]source.Series, error) {
+		series, err := asJSON(a.telemetry.Read(telemetryPoints))
+		maps.DeleteFunc(series, func(_ string, s source.Series) bool { return s.Start < since })
+		return series, err
+	})
 	last := a.lastActivity()
-	p.Status = status(a.plan, p.Steps, pid, created, now.Sub(last) > inactive)
+	p.Status = before.Status
+	if isCurrent {
+		// Com estados antigos, um processo ja encerrado pareceria interrompido
+		p.Status = status(a.plan, p.Steps, a.process.pid, created, now.Sub(last) > inactive)
+	}
 	p.Started = a.started(p, created)
 	end := now
 	if p.Status != StatusRunning {
@@ -126,7 +154,7 @@ func (a *active) read(now time.Time, inactive time.Duration) (*Pipeline, error) 
 		p.Ended = last.UnixMilli()
 	}
 	p.Elapsed = max(0, float64(end.UnixMilli()-p.Started)/1000)
-	return p, nil
+	return p
 }
 
 // status decide o estado do pipeline pelos estados dos passos.

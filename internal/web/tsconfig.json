@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "noEmit": true,
+    "strict": true,
+    "noImplicitAny": false,
+    "target": "es2023",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": []
+  },
+  "files": ["page.d.ts", "assets/app.js"]
+}
