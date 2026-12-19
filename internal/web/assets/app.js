@@ -1,8 +1,157 @@
+// @ts-check
 // Voilà: tela do monitor. Le /api/state a cada segundo (ou um retrato do historico,
 // com ?hist=) e redesenha a interface F aprovada.
 (() => {
   "use strict";
-  const $ = (id) => document.getElementById(id);
+
+  // Formato do JSON de /api/state, conferido pelo verificador do TypeScript e, contra as
+  // structs do Go, pelo TestPageTypesMatchState. Lista vazia no Go chega como null.
+
+  /**
+   * @typedef {object} State O que a tela recebe a cada segundo
+   * @property {string} voila
+   * @property {number} now
+   * @property {Host | null} host
+   * @property {Pipeline | null} pipeline
+   * @property {HistoryEntry[]} history
+   * @property {string[]} [failures] Fontes com falha de leitura, mostradas com o ultimo valor
+   */
+  /**
+   * @typedef {object} Host Medida da maquina; memoria em GB, carga dos nucleos em %
+   * @property {string} name
+   * @property {number} physicalCores
+   * @property {number} threads
+   * @property {number} memoryGB
+   * @property {number} memoryUsedGB
+   * @property {number[][] | null} nodes
+   * @property {number} coresInUse
+   */
+  /**
+   * @typedef {object} Pipeline Estado do pipeline; instantes em milissegundos, elapsed em segundos
+   * @property {"running" | "error" | "done" | "interrupted"} status
+   * @property {number} started
+   * @property {number} [ended]
+   * @property {number} elapsed
+   * @property {string} planPath
+   * @property {string} logFile
+   * @property {Plan} plan
+   * @property {Record<string, string>} steps
+   * @property {Record<string, Meta> | null} meta
+   * @property {LogLine[] | null} log
+   * @property {Record<string, Series> | null} telemetry
+   */
+  /**
+   * @typedef {object} HistoryEntry Pipeline processado, aberto com ?hist=
+   * @property {string} file
+   * @property {string} run
+   * @property {string} process
+   * @property {string} pipeline
+   * @property {string} detail
+   * @property {"running" | "error" | "done" | "interrupted"} status
+   * @property {number} started
+   * @property {number} elapsed
+   */
+  /**
+   * @typedef {object} Plan Plano gravado pelo pipeline
+   * @property {number} PLAN_VERSION
+   * @property {string} [RUN]
+   * @property {string} PROCESS
+   * @property {string} PIPELINE
+   * @property {string} DETAIL
+   * @property {string} STORE
+   * @property {number} WORKERS
+   * @property {Service[] | null} SERVICES
+   * @property {Sources} SOURCES
+   * @property {Step[]} STEPS
+   */
+  /**
+   * @typedef {object} Service
+   * @property {string} NAME
+   * @property {string} VERSION
+   * @property {string} KIND
+   * @property {string} STATE
+   */
+  /**
+   * @typedef {object} Sources
+   * @property {string} ADAPTER
+   * @property {string} LOGGER
+   * @property {string} TELEMETRY
+   * @property {string} EVENTS
+   */
+  /**
+   * @typedef {object} Step
+   * @property {string} STEP
+   * @property {string} OPERATION
+   * @property {string} PHASE
+   * @property {string} STAGE
+   * @property {string[] | null} DEPENDS
+   */
+  /**
+   * @typedef {object} Meta Resultado de um passo que ja terminou
+   * @property {number} seconds
+   * @property {number} bytes
+   * @property {string} format
+   * @property {string} time
+   * @property {string} [warnings]
+   * @property {string} [error]
+   */
+  /**
+   * @typedef {object} Series Telemetria: t em segundos desde start, core em %, rss e peak em MB
+   * @property {number} start
+   * @property {number[]} t
+   * @property {number[]} core
+   * @property {number[]} rss
+   * @property {number} peak
+   * @property {number} peakAt
+   * @property {number} mean
+   */
+  /**
+   * @typedef {object} LogLine Campos do pipeline.log que a tela usa; _t e _n sao do Voilà
+   * @property {number} [_t]
+   * @property {number} [_n]
+   * @property {string} [LOG_TIME]
+   * @property {string} [LOG_LEVEL]
+   * @property {string} [PHASE]
+   * @property {string} [STAGE]
+   * @property {string} [OPERATION]
+   * @property {string} [BLOCK]
+   * @property {string} [SQL]
+   * @property {number | string} [ROWS]
+   * @property {string} [ERROR_MESSAGE]
+   * @property {string} [msg]
+   */
+  /**
+   * @typedef {object} StepObject Retorno de um no, de /api/object
+   * @property {string[]} columns
+   * @property {string[][]} rows
+   * @property {number} numRows
+   */
+
+  // Estado interno da tela, montado a partir do JSON
+
+  /** @typedef {"done" | "pass" | "run" | "fail" | "next" | "wait" | "skip"} OpState */
+  /** @typedef {{start: number, end: number, rows: number, last?: LogLine, block?: string}} OpLog */
+  /** @typedef {{time: number, core: number, rss: number}} Sample */
+  /** @typedef {{t: Sample[], last: Sample, peak: number, peakAt: number, core: number}} OpTelemetry */
+  /**
+   * @typedef {object} OpFields
+   * @property {string[]} DEPENDS
+   * @property {string} raw
+   * @property {OpState} s
+   * @property {OpLog | null} [i]
+   * @property {Meta} [m]
+   * @property {Series} [ts]
+   * @property {Op[]} down
+   * @property {Op[]} up
+   * @property {Op[]} pending
+   * @property {number} [worker]
+   * @property {OpTelemetry} [tel]
+   * @property {number} [secs]
+   * @property {boolean} [timed]
+   */
+  /** @typedef {Omit<Step, "DEPENDS"> & OpFields} Op */
+
+  const $ = /** @type {(id: string) => HTMLElement} */ ((id) => document.getElementById(id));
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const pad = (n) => String(n).padStart(2, "0");
   const clock = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600); return `${h ? h + ":" : ""}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
@@ -58,14 +207,18 @@
 
   // Variacoes: padrao escuro com trilha; ?var=claro, ?var=compacto, ?var=trilha (combinaveis: claro,trilha)
   const query = new URLSearchParams(location.search);
-  const vars = query.has("var") ? query.get("var").split(",").filter(Boolean) : ["trilha"];
+  const vars = query.has("var") ? /** @type {string} */ (query.get("var")).split(",").filter(Boolean) : ["trilha"];
   if(!vars.includes("claro")) vars.push("escuro");
   vars.forEach((v) => document.body.classList.add("v-" + v));
   const histFile = query.get("hist");
 
   // Estado da tela que sobrevive aos redesenhos
-  let S = null, ops = [], by = {}, unit = null, tab = query.get("aba") || "all", opened = null;
-  let focused = null, detail = null, lastCurrent = null, logKey = "", logPlan = null, objCache = {};
+  // S e unit sao preenchidos antes do primeiro redesenho
+  let S = /** @type {State} */ (/** @type {unknown} */ (null)), ops = /** @type {Op[]} */ ([]), by = /** @type {Record<string, Op>} */ ({}),
+    unit = /** @type {Pipeline} */ (/** @type {unknown} */ (null)), tab = query.get("aba") || "all", opened = /** @type {number | null} */ (null);
+  let focused = /** @type {any} */ (null), detail = /** @type {any} */ (null), lastCurrent = /** @type {string | null} */ (null),
+    logKey = "", logPlan = /** @type {string | null} */ (null);
+  const objCache = /** @type {Record<string, StepObject & {loading?: boolean, error?: string}>} */ ({});
 
   function spark(vals, w, h){
     if(!vals.length) return "";
@@ -75,10 +228,11 @@
   }
 
   // Monta as operacoes: estado do targets (ou events.jsonl) + log + telemetria + dependencias
+  /** @param {Pipeline} p @param {number} now @returns {Op[]} */
   function build(p, now){
     const plan = p.plan;
     const tEnd = p.status === "running" ? now : (p.ended || now);
-    const info = {};
+    const info = /** @type {Record<string, OpLog>} */ ({});
     (p.log || []).forEach((r) => {
       if(!r._t || !r.OPERATION) return;
       const o = info[r.OPERATION] ??= {start: r._t, end: r._t, rows: 0};
@@ -87,8 +241,8 @@
       if(r.BLOCK) o.block = r.BLOCK;
     });
     const base = {completed: "done", skipped: "pass", canceled: "pass", dispatched: "run", errored: "fail"};
-    const list = plan.STEPS.map((s) => ({...s, DEPENDS: s.DEPENDS || [], raw: p.steps[s.STEP] || "waiting", s: base[p.steps[s.STEP]] || "wait",
-      i: info[s.OPERATION], m: (p.meta || {})[s.STEP], ts: (p.telemetry || {})[s.STEP]}));
+    const list = /** @type {Op[]} */ (/** @type {unknown} */ (plan.STEPS.map((s) => ({...s, DEPENDS: s.DEPENDS || [], raw: p.steps[s.STEP] || "waiting", s: base[p.steps[s.STEP]] || "wait",
+      i: info[s.OPERATION], m: (p.meta || {})[s.STEP], ts: (p.telemetry || {})[s.STEP]}))));
     list.forEach((o) => { if(o.s === "pass") o.i = null; });
     // Pipeline parado: no ainda "dispatched" foi encerrado sem estado final e nao roda mais
     if(p.status !== "running") list.forEach((o) => { if(o.s === "run") o.s = "skip"; });
@@ -108,7 +262,7 @@
         const samples = t.t.map((x, k) => ({time: x, core: t.core[k], rss: t.rss[k]}));
         let peakAt = 0;
         samples.forEach((x, k) => { if(Math.abs(x.time - t.peakAt) < Math.abs(samples[peakAt].time - t.peakAt)) peakAt = k; });
-        o.tel = {t: samples, last: samples.at(-1), peak: t.peak, peakAt, core: t.mean};
+        o.tel = {t: samples, last: samples[samples.length - 1], peak: t.peak, peakAt, core: t.mean};
       }
       // Tempo: em execucao conta do inicio ate agora; concluido usa o meta do targets
       const start = t ? t.start : o.i?.start;
@@ -121,20 +275,23 @@
     return list;
   }
 
+  /** @param {OpState} s */
   const count = (s) => ops.filter((o) => o.s === s).length;
+  /** @param {Op} o */
   const ended = (o) => o.s === "done" || o.s === "pass";
+  /** @param {Op} o */
   const errorText = (o) => o.m?.error || unit.log?.findLast?.((r) => r.LOG_LEVEL === "ERROR" && r.OPERATION === o.OPERATION)?.ERROR_MESSAGE || "erro sem mensagem";
   const firstCancel = () => ops.find((o) => o.raw === "canceled");
-  const cancelReason = () => { const f = firstCancel(); return f ? unit.log.findLast((r) => r.OPERATION === f.OPERATION && r.BLOCK)?.BLOCK || "" : ""; };
+  const cancelReason = () => { const f = firstCancel(); return f ? unit.log?.findLast((r) => r.OPERATION === f.OPERATION && r.BLOCK)?.BLOCK || "" : ""; };
 
   // Cabecalho
   function drawHeader(){
     const plan = unit.plan, [st, text] = STATUS[unit.status] || STATUS.running;
     $("process").html = esc(plan.PROCESS) + (histFile ? ` · <span class="snap">retrato · <a href="./">voltar ao vivo</a></span>` : "");
     $("pipeline").html = `${esc(plan.PIPELINE)} <span>${esc(plan.DETAIL)}</span>`;
-    $("state").html = badge(st, text); $("state").title = "";
+    $("state").html = badge(st, text); $("state").title = S.failures ? `Falha de leitura, com o último valor mantido: ${S.failures.join(", ")}` : "";
     $("segs").html = ops.map((o) => `<i class="${o.s}" title="${esc(o.OPERATION)}"></i>`).join("");
-    $("tally").html = ["done", "pass", "run", "fail", "next", "wait", "skip"].filter((s) => count(s)).map((s) => badge(s, `${count(s)} ${LABEL[s]}`)).join("");
+    $("tally").html = /** @type {OpState[]} */ (["done", "pass", "run", "fail", "next", "wait", "skip"]).filter((s) => count(s)).map((s) => badge(s, `${count(s)} ${LABEL[s]}`)).join("");
     $("clock").textContent = clock(unit.elapsed);
     $("svcs").html = (plan.SERVICES || []).map((v) => `<div class="svc" title="${esc(v.NAME)} ${esc(v.VERSION)}: ${esc(v.STATE)}">${ic(v.KIND)}<b>${esc(v.NAME)}<span>${esc(v.VERSION)}</span></b><em>${esc(v.STATE)}</em></div>`).join("");
   }
@@ -178,10 +335,10 @@
       return;
     }
     const withTel = ops.filter((o) => o.tel), rows = ops.reduce((a, o) => a + (o.i?.rows || 0), 0);
-    const peakMax = Math.max(0, ...withTel.map((o) => o.tel.peak));
+    const peakMax = Math.max(0, ...withTel.map((o) => /** @type {OpTelemetry} */ (o.tel).peak));
     const facts = `<div class="facts"><div class="fact"><b class="num">${count("done") + count("pass")}/${ops.length}</b><em>operações</em></div>` +
       `<div class="fact"><b class="num">${int(rows)}</b><em>linhas no SQL</em></div>` +
-      (withTel.length ? `<div class="fact cpu"><b class="num">${dec(withTel.reduce((a, o) => a + o.tel.core, 0) / withTel.length / 100)}</b><em>CPU média, núcleos</em></div>` +
+      (withTel.length ? `<div class="fact cpu"><b class="num">${dec(withTel.reduce((a, o) => a + /** @type {OpTelemetry} */ (o.tel).core, 0) / withTel.length / 100)}</b><em>CPU média, núcleos</em></div>` +
       `<div class="fact mem"><b class="num">${dec(peakMax / 1024)} GB</b><em>pico de memória</em></div>` : "") + `</div>`;
     const f = ops.find((o) => o.s === "fail");
     $("now").html = f
@@ -192,7 +349,9 @@
   }
 
   // Fases lado a lado, na ordem do plano, ligadas por setas
+  /** @param {Op[]} l @returns {OpState} */
   const phaseState = (l) => l.some((o) => o.s === "fail") ? "fail" : l.some((o) => o.s === "run") ? "run" : l.every((o) => o.s === "pass") ? "pass" : l.every(ended) ? "done" : l.every((o) => o.s === "skip") ? "skip" : "wait";
+  /** @param {Op} o @param {number} peakMax */
   function row(o, peakMax){
     let sub = "";
     const last = o.i?.last;
@@ -202,7 +361,7 @@
     if(o.s === "fail") sub = `<div class="sub">${esc(firstLine(errorText(o)))}</div>`;
     if(o.s === "pass"){
       const f = firstCancel();
-      sub = o.raw === "canceled" ? (o === f ? `<div class="sub">cancelou: <b>${esc(cancelReason())}</b></div>` : `<div class="sub">cancelada após <b>${esc(f.OPERATION)}</b></div>`) : `<div class="sub">pulada: resultado já estava em dia</div>`;
+      sub = o.raw === "canceled" ? (o === f ? `<div class="sub">cancelou: <b>${esc(cancelReason())}</b></div>` : `<div class="sub">cancelada após <b>${esc(f?.OPERATION)}</b></div>`) : `<div class="sub">pulada: resultado já estava em dia</div>`;
     }
     const mb = o.tel && o.s !== "run" ? `<div class="mb"><s><i style="width:${Math.max(3, 100 * o.tel.peak / peakMax)}%"></i></s>${dec(o.tel.peak / 1024)} GB</div>` : "";
     const tm = o.timed && ["done", "run", "fail"].includes(o.s) ? dur(o.secs || 0) : "";
@@ -211,7 +370,7 @@
   }
   function drawFlow(){
     const phases = [...new Set(ops.map((o) => o.PHASE))];
-    const peakMax = Math.max(1, ...ops.filter((o) => o.tel).map((o) => o.tel.peak));
+    const peakMax = Math.max(1, ...ops.filter((o) => o.tel).map((o) => /** @type {OpTelemetry} */ (o.tel).peak));
     $("grid").html = phases.map((ph, k) => {
       const l = ops.filter((o) => o.PHASE === ph), st = phaseState(l), d = l.filter(ended).length;
       // Passo pulado traz no meta o tempo da rodada anterior e fica fora da soma
@@ -232,7 +391,7 @@
     }).join("");
     // A fase atual vai para o centro so quando muda
     const current = document.querySelector('.phase[data-s="run"], .phase[data-s="fail"]');
-    const name = current?.querySelector(".ph-name").textContent || null;
+    const name = current?.querySelector(".ph-name")?.textContent || null;
     if(current && name !== lastCurrent){
       const flow = $("flow");
       flow.style.scrollBehavior = "auto";
@@ -244,6 +403,7 @@
   }
 
   // Foco ao passar o mouse: de quem depende (azul) e quem libera (roxo)
+  /** @param {any} step Passo do plano, ou vazio */
   function focus(step){
     focused = step;
     const box = $("flow");
@@ -260,6 +420,7 @@
   }
 
   // Detalhe ao clicar: CPU e RAM no tempo, pico de RAM, tempo, dependencias e retorno
+  /** @param {Op & {tel: OpTelemetry}} o */
   function chart(o){
     const W = 556, H = 160, L = 34, B = 18, t = o.tel.t, n = Math.max(1, t.length - 1);
     const cTop = Math.max(...t.map((x) => x.core), 100), mTop = Math.max(...t.map((x) => x.rss), 1) * 1.1;
@@ -273,18 +434,19 @@
       `<path class="mem-a" d="${area("rss", mTop)}"/><path class="mem-l" d="M${line("rss", mTop)}"/>` +
       `<circle class="pk" cx="${px}" cy="${py}" r="4"/><text class="pk-t" x="${Math.min(px + 7, W - 90)}" y="${Math.max(py - 7, 12)}">pico ${dec(o.tel.peak / 1024)} GB</text>` +
       `<text class="ax" x="0" y="${Y(cTop, cTop) + 4}">${dec(cTop / 100)}</text><text class="ax" x="0" y="${H - B + 4}">0</text>` +
-      `<text class="ax" x="${L}" y="${H - 3}">0 s</text><text class="ax" x="${W - 40}" y="${H - 3}">${Math.round(t.at(-1).time)} s</text></svg>`;
+      `<text class="ax" x="${L}" y="${H - 3}">0 s</text><text class="ax" x="${W - 40}" y="${H - 3}">${Math.round(o.tel.last.time)} s</text></svg>`;
   }
+  /** @param {Op} o */
   function returnBlock(o){
     if(o.s !== "done" || !o.m || !o.m.format) return "";
     const head = `<h4>Retorno do nó (${esc(o.m.format)} em objects/${esc(o.STEP)}, ${int(o.m.bytes)} bytes)</h4>`;
     if(o.m.format !== "parquet" || histFile) return `<div>${head}<div class="ret"><p>${histFile ? "O retrato guarda só o estado; o retorno fica no store." : "Só o formato parquet é exibido."}</p></div></div>`;
     const key = o.STEP + "|" + o.m.time, cached = objCache[key];
     if(!cached){
-      objCache[key] = {loading: true};
+      objCache[key] = {columns: [], rows: [], numRows: 0, loading: true};
       fetch("api/object?step=" + encodeURIComponent(o.STEP)).then((r) => r.ok ? r.json() : r.text().then((t) => ({error: t})))
         .then((v) => { objCache[key] = v; if(detail === o.STEP) drawDetail(); })
-        .catch((e) => { objCache[key] = {error: String(e)}; });
+        .catch((e) => { objCache[key] = {columns: [], rows: [], numRows: 0, error: String(e)}; });
     }
     if(!cached || cached.loading) return `<div>${head}<div class="ret"><p>lendo…</p></div></div>`;
     if(cached.error) return `<div>${head}<div class="ret"><p>${esc(cached.error)}</p></div></div>`;
@@ -295,16 +457,18 @@
   function drawDetail(){
     const o = by[detail];
     if(!o){ closeDetail(); return; }
+    /** @param {Op} x */
     const dep = (x) => `<div class="dep" data-s="${x.s}">${icon(x.s)}<span>${esc(x.OPERATION)}</span></div>`;
     const rows = o.i?.rows || 0;
     $("drawer").html = `<div class="dr-head"><span class="crumb">${esc(o.PHASE)} › ${esc(o.STAGE)} · alvo ${esc(o.STEP)}</span><b>${icon(o.s)}${esc(o.OPERATION)} ${badge(o.s)}</b></div><div class="dr-body">` +
       (o.tel ? `<div class="kpis"><div class="kpi"><b class="num">${dur(o.secs || 0)}</b><em>tempo</em></div><div class="kpi mem"><b class="num">${dec(o.tel.peak / 1024)} GB</b><em>pico de RAM</em></div>` +
         `<div class="kpi cpu"><b class="num">${dec(o.tel.core / 100)}</b><em>CPU média, núcleos</em></div><div class="kpi"><b class="num">${int(rows)}</b><em>linhas no SQL</em></div></div>` +
-        `<div class="chart"><h4>Consumo ao longo da operação<span class="lg" style="color:var(--cpu)"><i style="background:var(--cpu)"></i>CPU, núcleos</span><span class="lg" style="color:var(--mem)"><i style="background:var(--mem)"></i>RAM</span></h4>${chart(o)}</div>`
+        `<div class="chart"><h4>Consumo ao longo da operação<span class="lg" style="color:var(--cpu)"><i style="background:var(--cpu)"></i>CPU, núcleos</span><span class="lg" style="color:var(--mem)"><i style="background:var(--mem)"></i>RAM</span></h4>${chart(/** @type {Op & {tel: OpTelemetry}} */ (o))}</div>`
         : `<div class="kpi"><em>${o.timed ? `Tempo ${dur(o.secs || 0)}; sem telemetria gravada.` : "Sem telemetria: a operação não rodou."}</em></div>`) +
       (o.s === "fail" ? `<div><h4>Erro</h4><div class="ret"><p>${esc(errorText(o))}</p></div></div>` : "") +
       `<div class="deps"><div><h4>Depende de</h4>${o.up.map(dep).join("") || `<div class="dep">nenhuma</div>`}</div><div><h4>Libera</h4>${o.down.map(dep).join("") || `<div class="dep">nenhuma</div>`}</div></div>${returnBlock(o)}</div>`;
   }
+  /** @param {any} step Passo do plano, ou vazio */
   function openDetail(step){
     if(!by[step]) return;
     detail = step;
@@ -314,7 +478,9 @@
   function closeDetail(){ detail = null; $("drawer").classList.remove("open"); $("scrim").classList.remove("open"); }
 
   // Log: abas filtram; clique abre o item completo, com realce de sintaxe
+  /** @param {LogLine} r @returns {"err" | "sql" | "blk"} */
   const kind = (r) => r.LOG_LEVEL === "ERROR" ? "err" : r.SQL ? "sql" : "blk";
+  /** @param {string} q */
   const pretty = (q) => q.includes("\n") ? q : q.replace(/\s+(FROM|WHERE|AND|GROUP BY|ORDER BY|LEFT JOIN|JOIN|VALUES|SET|HAVING)\s/g, "\n$1 ");
   const TABS = [["all", "Tudo"], ["blk", "Blocos"], ["sql", "SQL"], ["err", "Erros"]];
   function drawLog(){
@@ -383,24 +549,25 @@
 
   // Eventos: ligados uma vez nos conteineres fixos
   $("trail").addEventListener("click", (e) => {
-    const t = e.target.closest(".tr");
+    const t = /** @type {Element} */ (e.target).closest(".tr");
     if(!t) return;
-    const c = [...document.querySelectorAll(".phase")].find((p) => p.querySelector(".ph-name").textContent === t.dataset.ph);
+    const c = [...document.querySelectorAll(".phase")].find((p) => p.querySelector(".ph-name")?.textContent === t.dataset.ph);
     if(c) $("flow").scrollLeft = c.offsetLeft - 20;
   });
-  $("flow").addEventListener("mouseover", (e) => { const r = e.target.closest(".op"); if(r) focus(r.dataset.step); });
+  $("flow").addEventListener("mouseover", (e) => { const r = /** @type {Element} */ (e.target).closest(".op"); if(r) focus(r.dataset.step); });
   $("flow").addEventListener("mouseleave", () => focus(null));
-  document.addEventListener("click", (e) => { const r = e.target.closest(".op, .slot.busy"); if(r) openDetail(r.dataset.step); });
+  document.addEventListener("click", (e) => { const r = /** @type {Element} */ (e.target).closest(".op, .slot.busy"); if(r) openDetail(r.dataset.step); });
   $("scrim").addEventListener("click", closeDetail);
   $("hist-btn").addEventListener("click", openHistory);
-  $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if(b){ tab = b.dataset.k; drawLog(); } });
-  $("log-body").addEventListener("click", (e) => { const l = e.target.closest(".ln"); if(l){ const k = Number(l.dataset.k); opened = opened === k ? null : k; drawLog(); } });
+  $("tabs").addEventListener("click", (e) => { const b = /** @type {Element} */ (e.target).closest("button"); if(b){ tab = b.dataset.k || "all"; drawLog(); } });
+  $("log-body").addEventListener("click", (e) => { const l = /** @type {Element} */ (e.target).closest(".ln"); if(l){ const k = Number(l.dataset.k); opened = opened === k ? null : k; drawLog(); } });
 
   // Atalhos de URL para capturas: ?foco=Operacao, ?detalhe=Operacao, ?abrir=1|Operacao
   let shortcuts = true;
   function applyShortcuts(){
     if(!shortcuts || !S.pipeline) return;
     shortcuts = false;
+    /** @param {string | null} name */
     const find = (name) => ops.find((x) => x.OPERATION === name || x.STEP === name);
     if(query.get("abrir")){
       const hit = (unit.log || []).map((r, k) => ({r, k: r._n ?? k})).filter(({r}) => (tab === "all" || kind(r) === tab) && (query.get("abrir") === "1" || r.OPERATION === query.get("abrir"))).at(-1);
@@ -432,7 +599,7 @@
     setTimeout(poll, 1000);
   }
   async function loadSnapshot(){
-    const r = await fetch("api/history?file=" + encodeURIComponent(histFile));
+    const r = await fetch("api/history?file=" + encodeURIComponent(histFile || ""));
     if(!r.ok){ document.body.textContent = "Retrato não encontrado."; return; }
     const p = await r.json();
     S = {voila: "", now: p.ended || Date.now(), host: null, pipeline: p, history: []};

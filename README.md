@@ -200,6 +200,11 @@ pipeline vêm do plano, fase, etapa e operação vêm de cada passo, e os blocos
 | Log | `SOURCES.LOGGER` | blocos, SQL, avisos e erros |
 | Telemetria | `SOURCES.TELEMETRY` | CPU e memória de cada passo, por segundo |
 
+Os eventos e o log usam o formato [JSON Lines](https://jsonlines.org): texto em UTF-8, um
+objeto JSON por linha ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)) e `\n` ao fim de
+cada linha, inclusive da última. JSON formatado em várias linhas ou lista `[...]` não é aceito.
+O plano é um documento JSON comum, não JSON Lines.
+
 Com `"ADAPTER": "events"`, o pipeline grava uma linha por mudança de estado:
 
 ```json
@@ -209,7 +214,8 @@ Com `"ADAPTER": "events"`, o pipeline grava uma linha por mudança de estado:
 `STATE` aceita `dispatched`, `completed`, `skipped`, `canceled` e `errored`; a última linha
 de cada passo vale.
 
-O log é JSON Lines, uma linha por bloco. Campos comuns: `LOG_TIME`, `LOG_LEVEL`, `PHASE`,
+O log tem uma linha por bloco. Linha que não é um objeto JSON é ignorada, com aviso no log do
+Voilà. Campos comuns: `LOG_TIME`, `LOG_LEVEL`, `PHASE`,
 `STAGE`, `OPERATION` e `BLOCK`. Uma linha com `SQL` aparece na aba SQL (com `ROWS`, quando
 houver); `LOG_LEVEL` igual a `ERROR` aparece na aba de erros, com `ERROR_MESSAGE`; `WARN`
 aparece como aviso.

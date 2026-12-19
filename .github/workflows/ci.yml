@@ -1,0 +1,32 @@
+# Verificacao de todo PR e da main. Os tipos da pagina sao conferidos sem gerar arquivo:
+# o binario leva o app.js como esta no repositorio.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tipos da pagina
+        run: npx --yes --package typescript@7.1.2 tsc --project internal/web/tsconfig.json
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Testes
+        run: go vet ./... && go test -race ./...

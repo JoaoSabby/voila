@@ -3,6 +3,7 @@ package source
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ type Log struct {
 	resets int
 	read   int
 	lines  []LogLine
+	warned bool // o aviso de linha fora do formato sai uma vez por arquivo
 }
 
 // NewLog cria o leitor do log, que pode ainda nao existir.
@@ -32,18 +34,24 @@ func (l *Log) Path() string {
 }
 
 // Read devolve todas as linhas lidas ate agora, numa copia que o chamador pode alterar.
-// Linha que nao e JSON e ignorada: o log pode receber texto de outras bibliotecas.
+// A entrada e JSON Lines (https://jsonlines.org). Linha que nao e um objeto JSON e ignorada,
+// com um aviso por arquivo: o log pode receber texto de outras bibliotecas.
 func (l *Log) Read() ([]LogLine, error) {
 	raw, err := l.tail.Lines()
 	if err != nil {
 		return nil, err
 	}
 	if l.tail.resets != l.resets {
-		l.resets, l.read, l.lines = l.tail.resets, 0, nil
+		l.resets, l.read, l.lines, l.warned = l.tail.resets, 0, nil, false
 	}
 	for n := l.read; n < len(raw); n++ {
 		var line LogLine
-		if json.Unmarshal(raw[n], &line) != nil {
+		// null e JSON valido e deixa line nil
+		if json.Unmarshal(raw[n], &line) != nil || line == nil {
+			if !l.warned {
+				l.warned = true
+				slog.Warn("linha do log não é um objeto JSON Lines; ignorada", "arquivo", l.Path(), "linha", n+1)
+			}
 			continue
 		}
 		line["_n"] = n
