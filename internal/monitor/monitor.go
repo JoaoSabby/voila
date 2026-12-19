@@ -38,8 +38,9 @@ type Monitor struct {
 	ignored time.Time
 	failed  failures
 
-	mu    sync.Mutex
-	state State
+	mu      sync.Mutex
+	state   State
+	changed chan struct{}
 }
 
 // New prepara o monitor; a leitura comeca em Run.
@@ -50,6 +51,7 @@ func New(cfg config.Config, sampler *host.Sampler) *Monitor {
 		history: newHistoryIndex(cfg.HistoryDir),
 		failed:  failures{},
 		state:   State{Voila: Version, History: []HistoryEntry{}},
+		changed: make(chan struct{}),
 	}
 }
 
@@ -58,6 +60,13 @@ func (m *Monitor) State() State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state
+}
+
+// Changes devolve o ultimo estado calculado e um canal que fecha quando ele for trocado.
+func (m *Monitor) Changes() (State, <-chan struct{}) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state, m.changed
 }
 
 // Run atualiza o estado a cada segundo e confere o plano pelo inotify e a cada 2 segundos,
@@ -178,6 +187,8 @@ func (m *Monitor) refresh(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.state = State{Voila: Version, Now: now.UnixMilli(), Host: snap, Pipeline: p, History: history, Failures: slices.Sorted(maps.Keys(failed))}
+	close(m.changed)
+	m.changed = make(chan struct{})
 }
 
 // watch observa a pasta do plano. Sem inotify, a conferencia periodica continua.
