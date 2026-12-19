@@ -28,7 +28,7 @@ internet, muitas vezes atrás do proxy do RStudio Server.
 | `internal/host` | Núcleos e memória lidos de `/proc` |
 | `internal/source` | Leitores do plano, do store, do log, dos eventos e da telemetria |
 | `internal/monitor` | Ciclo de leitura, estado (`State`), falhas isoladas (`keep`) e histórico |
-| `internal/web` | Rotas HTTP (`/api/state`, `/api/object`, `/api/history`) e a página em `assets/` |
+| `internal/web` | Rotas HTTP (`/api/state`, `/api/events`, `/api/object`, `/api/history`) e a página em `assets/` |
 | `examples/targets` | Pipeline R de teste e Dockerfile; não faz parte do binário |
 | `docs/design` | Decisões com alternativas descartadas; não reabra uma decisão registrada sem pedido |
 | `vendor` | Dependências Go; não edite à mão, use `go mod vendor` |
