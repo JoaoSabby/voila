@@ -85,6 +85,14 @@ func TestReadTargetsStore(t *testing.T) {
 	}
 }
 
+func TestParseNumber(t *testing.T) {
+	for text, want := range map[string]float64{"2.5": 2.5, "NA": 0, "": 0, "NaN": 0, "Inf": 0, "-inf": 0, "1e999": 0} {
+		if got := parseNumber(text); got != want {
+			t.Errorf("%q: %v, esperava %v", text, got, want)
+		}
+	}
+}
+
 func TestTailIncrementalAndTruncate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.log")
 	tail := NewTail(path)

@@ -15,7 +15,8 @@ type Event struct {
 	Error   string  `json:"ERROR"`
 }
 
-// ReadEvents le o events.jsonl pelo tail: a ultima linha de cada passo vale.
+// ReadEvents le o events.jsonl pelo tail: a ultima linha de cada passo vale. A entrada e JSON
+// Lines (https://jsonlines.org); linha fora do formato e erro, e linha sem passo e ignorada.
 func ReadEvents(t *Tail) (map[string]string, map[string]Meta, error) {
 	lines, err := t.Lines()
 	if err != nil {
@@ -26,7 +27,10 @@ func ReadEvents(t *Tail) (map[string]string, map[string]Meta, error) {
 	for i, line := range lines {
 		var e Event
 		if err := json.Unmarshal(line, &e); err != nil {
-			return nil, nil, fmt.Errorf("%s linha %d: %w", t.Path(), i+1, err)
+			return nil, nil, fmt.Errorf("%s linha %d fora do formato JSON Lines: %w", t.Path(), i+1, err)
+		}
+		if e.Step == "" {
+			continue
 		}
 		states[e.Step] = e.State
 		if e.State != "dispatched" {
