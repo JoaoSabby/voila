@@ -27,7 +27,7 @@ flowchart LR
   host["internal/host"] --> monitor
   monitor --> historico["Histórico em JSON"]
   monitor --> web["internal/web"]
-  web -->|"JSON em /api/state"| pagina["app.js"]
+  web -->|"JSON em /api/events (SSE)"| pagina["app.js"]
 ```
 
 O caminho é único: **Go → JSON → JavaScript**. O servidor não monta HTML da tela. O mesmo JSON
@@ -63,13 +63,14 @@ alimenta a página, o histórico e os testes.
 
 ## 4. Página
 
-- Sem etapa de build. Hoje a página é JavaScript próprio e consulta `/api/state` a cada segundo.
-- Na 1.0.0, a tela passa a componentes Preact com signals e recebe o mesmo JSON por SSE
-  ([design doc 0001](design/0001-voila-1.0.0.md)).
+- Sem etapa de build. Componentes Preact com signals, escritos com htm, em módulos ES nativos
+  resolvidos pelo `importmap` do `index.html`. O estado chega por SSE em `/api/events`;
+  `/api/state` fica para retratos e testes.
 - `// @ts-check` no JavaScript. O verificador do TypeScript roda só no GitHub Actions e não gera
   arquivo.
-- Texto vindo de fora passa por `esc()` antes de entrar no HTML.
-- O redesenho troca só o que mudou, para a tela não piscar.
+- Texto vindo de fora entra como texto do Preact; HTML pronto (`dangerouslySetInnerHTML`) só
+  para ícones embutidos e para o realce de sintaxe.
+- Cada componente redesenha só quando o signal que ele lê muda, para a tela não piscar.
 - Caminhos relativos (`api/state`), para funcionar atrás do proxy do RStudio Server.
 
 ### Quando incluir outra biblioteca
@@ -135,8 +136,8 @@ arquivo.
 | parquet-go | `internal/source/object.go` | Isolada |
 | yaml | `internal/config/config.go` | Isolada |
 | fsnotify | `internal/monitor/monitor.go` | Em um só arquivo, mas misturada ao ciclo do monitor |
-| highlight.js | `app.js` | Falta isolar, na 1.0.0 |
-| htm | `html.js` | A criar, na 1.0.0 |
+| highlight.js | `syntax.js` | Isolada |
+| htm | `html.js` | Isolada |
 
 - O arquivo expõe só o que o projeto usa, com nomes do projeto, e nunca devolve um tipo da
   biblioteca. Tem teste próprio, que serve para conferir uma troca.
