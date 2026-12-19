@@ -143,10 +143,7 @@ func TestReadDropsPreviousRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := newActive(plan, time.Now(), p).read(time.Now(), time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := newActive(plan, time.Now(), p).read(time.Now(), time.Hour)
 	if len(got.Log) != 1 || got.Log[0]["BLOCK"] != "esta rodada" {
 		t.Fatalf("log: %v", got.Log)
 	}

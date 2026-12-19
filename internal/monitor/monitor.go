@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,6 +36,7 @@ type Monitor struct {
 	history *historyIndex
 	current *active
 	ignored time.Time
+	failed  failures
 
 	mu    sync.Mutex
 	state State
@@ -45,6 +48,7 @@ func New(cfg config.Config, sampler *host.Sampler) *Monitor {
 		cfg:     cfg,
 		sampler: sampler,
 		history: newHistoryIndex(cfg.HistoryDir),
+		failed:  failures{},
 		state:   State{Voila: Version, History: []HistoryEntry{}},
 	}
 }
@@ -139,10 +143,10 @@ func (m *Monitor) drop(reason, path string) {
 
 // refresh mede a maquina, le o pipeline ativo e grava o retrato quando ele acaba.
 func (m *Monitor) refresh(now time.Time) {
-	snap, err := m.sampler.Sample()
-	if err != nil {
-		slog.Warn("medindo a máquina", "erro", err)
-	}
+	before := m.State()
+	snap, _ := keep(m.failed, "máquina", before.Host, func() (host.Snapshot, error) {
+		return asJSON(m.sampler.Sample())
+	})
 	var p *Pipeline
 	if a := m.current; a != nil {
 		// Store destruido sem plano novo: larga o pipeline em vez de mostra-lo parado
@@ -152,11 +156,7 @@ func (m *Monitor) refresh(now time.Time) {
 			a = nil
 		}
 		if a != nil {
-			// Falha de leitura mantem o ultimo estado lido, em vez de mostrar a tela de espera
-			if p, err = a.read(now, inactiveAfter); err != nil {
-				slog.Warn("lendo pipeline", "erro", err)
-				p = a.last
-			}
+			p = a.read(now, inactiveAfter)
 			a.last = p
 			if p != nil && p.Status != StatusRunning && a.saved != p.Status {
 				if rel, err := saveSnapshot(m.cfg.HistoryDir, a.runOf(), p); err != nil {
@@ -168,10 +168,16 @@ func (m *Monitor) refresh(now time.Time) {
 			}
 		}
 	}
-	history := m.history.list()
+	history, _ := keep(m.failed, "histórico", before.History, func() ([]HistoryEntry, error) {
+		return m.history.list(), nil
+	})
+	failed := maps.Clone(m.failed)
+	if m.current != nil {
+		maps.Copy(failed, m.current.failed)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.state = State{Voila: Version, Now: now.UnixMilli(), Host: snap, Pipeline: p, History: history}
+	m.state = State{Voila: Version, Now: now.UnixMilli(), Host: snap, Pipeline: p, History: history, Failures: slices.Sorted(maps.Keys(failed))}
 }
 
 // watch observa a pasta do plano. Sem inotify, a conferencia periodica continua.

@@ -14,6 +14,7 @@
    * @property {Host | null} host
    * @property {Pipeline | null} pipeline
    * @property {HistoryEntry[]} history
+   * @property {string[]} [failures] Fontes com falha de leitura, mostradas com o ultimo valor
    */
   /**
    * @typedef {object} Host Medida da maquina; memoria em GB, carga dos nucleos em %
@@ -288,7 +289,7 @@
     const plan = unit.plan, [st, text] = STATUS[unit.status] || STATUS.running;
     $("process").html = esc(plan.PROCESS) + (histFile ? ` · <span class="snap">retrato · <a href="./">voltar ao vivo</a></span>` : "");
     $("pipeline").html = `${esc(plan.PIPELINE)} <span>${esc(plan.DETAIL)}</span>`;
-    $("state").html = badge(st, text); $("state").title = "";
+    $("state").html = badge(st, text); $("state").title = S.failures ? `Falha de leitura, com o último valor mantido: ${S.failures.join(", ")}` : "";
     $("segs").html = ops.map((o) => `<i class="${o.s}" title="${esc(o.OPERATION)}"></i>`).join("");
     $("tally").html = /** @type {OpState[]} */ (["done", "pass", "run", "fail", "next", "wait", "skip"]).filter((s) => count(s)).map((s) => badge(s, `${count(s)} ${LABEL[s]}`)).join("");
     $("clock").textContent = clock(unit.elapsed);
