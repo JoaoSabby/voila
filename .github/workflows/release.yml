@@ -1,11 +1,20 @@
 # Release a partir dos commits: o Release Please mantem aberto um PR de release com o
 # CHANGELOG.md e a proxima versao, calculada pelos Conventional Commits. O merge desse PR
 # cria a tag e a release; so entao o binario do Linux e compilado e anexado.
+# Pela aba Actions (Run workflow) tambem se publica a release de um commit escolhido.
 name: release
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag da release (ex. v1.0.0)
+        required: true
+      ref:
+        description: Commit da release
+        required: true
 
 permissions:
   contents: write
@@ -17,11 +26,11 @@ concurrency:
 
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
       created: ${{ steps.please.outputs.release_created }}
       tag: ${{ steps.please.outputs.tag_name }}
-      version: ${{ steps.please.outputs.version }}
     steps:
       - id: please
         uses: googleapis/release-please-action@v5
@@ -31,12 +40,15 @@ jobs:
 
   binary:
     needs: release
-    if: needs.release.outputs.created == 'true'
+    if: ${{ !cancelled() && (needs.release.outputs.created == 'true' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.release.outputs.tag || inputs.tag }}
+      REF: ${{ needs.release.outputs.tag || inputs.ref }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release.outputs.tag }}
+          ref: ${{ env.REF }}
 
       - uses: actions/setup-go@v7
         with:
@@ -51,18 +63,22 @@ jobs:
           GOOS: linux
           GOARCH: amd64
           GOAMD64: v4
-          VERSION: ${{ needs.release.outputs.version }}
         run: |
-          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o voila ./cmd/voila
-          tar -czf "voila-${VERSION}-linux-amd64.tar.gz" voila README.md LICENSE CHANGELOG.md
-          sha256sum "voila-${VERSION}-linux-amd64.tar.gz" > "voila-${VERSION}-linux-amd64.tar.gz.sha256"
+          v_version="${TAG#v}"
+          go build -trimpath -ldflags "-s -w -X main.version=${v_version}" -o voila ./cmd/voila
+          v_files="voila README.md LICENSE"
+          [ -f CHANGELOG.md ] && v_files="${v_files} CHANGELOG.md"
+          tar -czf "voila-${v_version}-linux-amd64.tar.gz" ${v_files}
+          sha256sum "voila-${v_version}-linux-amd64.tar.gz" > "voila-${v_version}-linux-amd64.tar.gz.sha256"
 
       - name: Anexo
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release.outputs.tag }}
-          VERSION: ${{ needs.release.outputs.version }}
         run: |
-          gh release upload "${TAG}" \
-            "voila-${VERSION}-linux-amd64.tar.gz" \
-            "voila-${VERSION}-linux-amd64.tar.gz.sha256"
+          v_version="${TAG#v}"
+          v_assets=("voila-${v_version}-linux-amd64.tar.gz" "voila-${v_version}-linux-amd64.tar.gz.sha256")
+          if gh release view "${TAG}" > /dev/null 2>&1; then
+            gh release upload "${TAG}" "${v_assets[@]}" --clobber
+          else
+            gh release create "${TAG}" "${v_assets[@]}" --target "$(git rev-parse HEAD)" --title "Voilà ${v_version}" --generate-notes
+          fi
