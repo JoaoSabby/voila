@@ -1,13 +1,20 @@
 # Release a partir dos commits: o Release Please mantem aberto um PR de release com o
 # CHANGELOG.md e a proxima versao, calculada pelos Conventional Commits. O merge desse PR
 # cria a tag e a release; so entao o binario do Linux e compilado e anexado.
-# Uma tag v* criada a mao tambem publica a release do commit marcado, com o binario.
+# Pela aba Actions (Run workflow) tambem se publica a release de um commit escolhido.
 name: release
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag da release (ex. v1.0.0)
+        required: true
+      ref:
+        description: Commit da release
+        required: true
 
 permissions:
   contents: write
@@ -19,7 +26,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref_type == 'branch'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
       created: ${{ steps.please.outputs.release_created }}
@@ -33,14 +40,15 @@ jobs:
 
   binary:
     needs: release
-    if: ${{ !cancelled() && (needs.release.outputs.created == 'true' || github.ref_type == 'tag') }}
+    if: ${{ !cancelled() && (needs.release.outputs.created == 'true' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ needs.release.outputs.tag || github.ref_name }}
+      TAG: ${{ needs.release.outputs.tag || inputs.tag }}
+      REF: ${{ needs.release.outputs.tag || inputs.ref }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.REF }}
 
       - uses: actions/setup-go@v7
         with:
@@ -72,5 +80,5 @@ jobs:
           if gh release view "${TAG}" > /dev/null 2>&1; then
             gh release upload "${TAG}" "${v_assets[@]}" --clobber
           else
-            gh release create "${TAG}" "${v_assets[@]}" --verify-tag --title "Voilà ${v_version}" --generate-notes
+            gh release create "${TAG}" "${v_assets[@]}" --target "$(git rev-parse HEAD)" --title "Voilà ${v_version}" --generate-notes
           fi
