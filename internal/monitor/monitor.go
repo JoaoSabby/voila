@@ -158,11 +158,11 @@ func (m *Monitor) refresh(now time.Time) {
 		if a != nil {
 			p = a.read(now, inactiveAfter)
 			a.last = p
-			if p != nil && p.Status != StatusRunning && a.saved != p.Status {
+			if p != nil && p.Status != StatusRunning && (a.saved != p.Status || a.isPartial && len(a.failed) == 0) {
 				if rel, err := saveSnapshot(m.cfg.HistoryDir, a.runOf(), p); err != nil {
 					slog.Warn("retrato", "erro", err)
 				} else {
-					a.saved = p.Status
+					a.saved, a.isPartial = p.Status, len(a.failed) > 0
 					slog.Info("retrato gravado", "arquivo", rel, "estado", p.Status)
 				}
 			}

@@ -96,6 +96,7 @@ recuperar sozinho.
 | Plano inválido | Registra no log e mantém o pipeline atual |
 | Store apagado | Larga o pipeline em vez de mostrá-lo parado |
 | Fonte com erro de leitura | Só ela fica com o último valor; as outras seguem. Vai para o log e para o aviso do estado na tela |
+| Fonte em falha quando o pipeline acaba | Grava o retrato com o que há e o refaz quando a fonte volta |
 | Linha do log que não é um objeto JSON | Ignora a linha e avisa uma vez no log do Voilà |
 | Linha de evento fora do formato | Estados e metadados ficam com o último valor; registra o arquivo e a linha |
 | Parquet corrompido | Devolve erro no detalhe; o serviço segue |

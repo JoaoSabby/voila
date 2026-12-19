@@ -68,6 +68,7 @@ type active struct {
 	process   process
 	failed    failures
 	saved     string
+	isPartial bool // retrato gravado com alguma fonte em falha; refeito quando ela volta
 	last      *Pipeline
 }
 

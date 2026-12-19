@@ -135,3 +135,53 @@ func TestSourceFailureIsContained(t *testing.T) {
 		})
 	}
 }
+
+// Pipeline que acaba com uma fonte em falha: o retrato sai com o que ha e e refeito quando a
+// fonte volta
+func TestPartialSnapshotIsRewritten(t *testing.T) {
+	root := t.TempDir()
+	file := func(name string) string { return filepath.Join(root, name) }
+	write(t, file("meta/progress"), "name|type|parent|branches|progress\na|stem|a|0|completed\n")
+	write(t, file("telemetry"), "x")
+	write(t, file("plan.json"), `{"RUN":"r1","PIPELINE":"p","DETAIL":"d","STORE":"`+root+`","STEPS":[{"STEP":"a","OPERATION":"A"}]}`)
+	write(t, file("fake/proc/stat"), "cpu0 1 0 0 1 0\n")
+	write(t, file("fake/proc/cpuinfo"), "processor : 0\nphysical id : 0\ncore id : 0\n")
+	write(t, file("fake/proc/meminfo"), "MemTotal: 1048576 kB\nMemAvailable: 0 kB\n")
+	sampler, err := host.NewSampler(file("fake"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(config.Config{PlanFile: file("plan.json"), HistoryDir: file("hist")}, sampler)
+	m.scan()
+	snapshot := func() Pipeline {
+		t.Helper()
+		m.refresh(time.Now())
+		text, err := os.ReadFile(file("hist/r1/p_d.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p Pipeline
+		if err := json.Unmarshal(text, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := snapshot(); p.Status != StatusDone || len(p.Telemetry) != 0 {
+		t.Fatalf("retrato parcial: %+v", p)
+	}
+	if err := os.Remove(file("telemetry")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, file("telemetry/a_20261215T080001.log"), "__AUTOMETRIC__|0.1|1|a|0|1897560000|1|1|1048576|9|p|__AUTOMETRIC__\n")
+	if p := snapshot(); len(p.Telemetry) != 1 {
+		t.Fatal("retrato nao refeito depois da recuperacao")
+	}
+	// Refeito uma vez so
+	if err := os.Remove(file("hist/r1/p_d.json")); err != nil {
+		t.Fatal(err)
+	}
+	m.refresh(time.Now())
+	if _, err := os.Stat(file("hist/r1/p_d.json")); err == nil {
+		t.Fatal("retrato completo gravado de novo")
+	}
+}
