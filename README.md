@@ -10,8 +10,9 @@ O Voilà não depende da linguagem que executa o pipeline. Ele lê arquivos: o s
 JSON Lines que qualquer outra ferramenta pode gravar. Um binário único serve a página, sem R,
 Node ou banco de dados rodando para alimentá-la.
 
-Cada merge na `main` publica uma versão em
-[Releases](https://github.com/JoaoSabby/voila/releases), começando pela 0.1.0.
+As versões seguem o Versionamento Semântico e saem em
+[Releases](https://github.com/JoaoSabby/voila/releases), com as mudanças no
+[CHANGELOG.md](CHANGELOG.md). Como contribuir está em [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Sobre o nome
 
@@ -233,7 +234,7 @@ restante funciona.
 
 ## Teste com Docker
 
-A pasta [`R/`](R) traz um pipeline `targets` feito só para testar o Voilà. Ele segue a
+A pasta [`examples/targets/`](examples/targets) traz um pipeline `targets` feito só para testar o Voilà. Ele segue a
 hierarquia Process > Phase > Stage > Operation > Block, com cinco fases, e roda quatro
 cenários em sequência:
 
@@ -250,7 +251,7 @@ declara Oracle, DuckDB e Valkey para o cabeçalho, mas nenhum deles é instalado
 A imagem usa Oracle Linux 10 e o R 4.6.2:
 
 ```bash
-docker build -f R/Dockerfile -t voila-teste .
+docker build -f examples/targets/Dockerfile -t voila-teste .
 docker run --rm -p 8765:8765 voila-teste
 ```
 

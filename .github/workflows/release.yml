@@ -1,7 +1,6 @@
-# Release a cada merge na main: sobe o ultimo numero da versao (a primeira e a 0.1.0),
-# compila o binario do Linux com a versao gravada e publica a release com ele anexado.
-# Para mudar o segundo numero (0.2.0), crie a tag v0.2.0 no commit; o proximo merge
-# segue a partir dela.
+# Release a partir dos commits: o Release Please mantem aberto um PR de release com o
+# CHANGELOG.md e a proxima versao, calculada pelos Conventional Commits. O merge desse PR
+# cria a tag e a release; so entao o binario do Linux e compilado e anexado.
 name: release
 
 on:
@@ -10,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: release
@@ -18,58 +18,49 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.please.outputs.release_created }}
+      tag: ${{ steps.please.outputs.tag_name }}
+      version: ${{ steps.please.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - id: please
+        uses: googleapis/release-please-action@v5
         with:
-          fetch-depth: 0
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
 
-      - uses: actions/setup-go@v5
+  binary:
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
-      - name: Versao
-        id: version
-        run: |
-          if git tag --points-at HEAD | grep -q '^v'; then
-            echo "Commit ja tem versao; nada a publicar."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          v_last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
-          if [ -z "$v_last" ]; then
-            v_next="0.1.0"
-          else
-            IFS=. read -r v_major v_minor v_patch <<< "${v_last#v}"
-            v_next="${v_major}.${v_minor}.$((v_patch + 1))"
-          fi
-          echo "version=${v_next}" >> "$GITHUB_OUTPUT"
-
       - name: Testes
-        if: steps.version.outputs.skip != 'true'
         run: go vet ./... && go test -race ./...
 
       - name: Binario
-        if: steps.version.outputs.skip != 'true'
         env:
           CGO_ENABLED: "0"
           GOOS: linux
           GOARCH: amd64
           GOAMD64: v4
+          VERSION: ${{ needs.release.outputs.version }}
         run: |
-          v_version=${{ steps.version.outputs.version }}
-          go build -trimpath -ldflags "-s -w -X github.com/JoaoSabby/voila/internal/monitor.Version=${v_version}" -o voila ./cmd/voila
-          tar -czf "voila-${v_version}-linux-amd64.tar.gz" voila README.md LICENSE
-          sha256sum "voila-${v_version}-linux-amd64.tar.gz" > "voila-${v_version}-linux-amd64.tar.gz.sha256"
+          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o voila ./cmd/voila
+          tar -czf "voila-${VERSION}-linux-amd64.tar.gz" voila README.md LICENSE CHANGELOG.md
+          sha256sum "voila-${VERSION}-linux-amd64.tar.gz" > "voila-${VERSION}-linux-amd64.tar.gz.sha256"
 
-      - name: Release
-        if: steps.version.outputs.skip != 'true'
+      - name: Anexo
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+          VERSION: ${{ needs.release.outputs.version }}
         run: |
-          v_version=${{ steps.version.outputs.version }}
-          gh release create "v${v_version}" \
-            "voila-${v_version}-linux-amd64.tar.gz" \
-            "voila-${v_version}-linux-amd64.tar.gz.sha256" \
-            --target "${GITHUB_SHA}" \
-            --title "Voilà ${v_version}" \
-            --generate-notes
+          gh release upload "${TAG}" \
+            "voila-${VERSION}-linux-amd64.tar.gz" \
+            "voila-${VERSION}-linux-amd64.tar.gz.sha256"

@@ -24,6 +24,10 @@ import (
 	"github.com/JoaoSabby/voila/internal/web"
 )
 
+// version e a versao do Voilà, gravada na compilacao da release com
+// -ldflags "-X main.version=1.0.0".
+var version = "dev"
+
 const usage = `uso: voila [comando] [-config voila.yaml]
 
 comandos:
@@ -35,6 +39,7 @@ comandos:
 `
 
 func main() {
+	monitor.Version = version
 	command := "serve"
 	args := os.Args[1:]
 	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
@@ -52,7 +57,7 @@ func main() {
 
 func run(command, configPath string) error {
 	if command == "version" {
-		fmt.Println("Voilà", monitor.Version)
+		fmt.Println("Voilà", version)
 		return nil
 	}
 	cfg, err := config.Read(configPath)
@@ -105,7 +110,7 @@ func serve(cfg config.Config) error {
 	if err != nil {
 		return fmt.Errorf("abrindo %s: %w", server.Addr, err)
 	}
-	slog.Info("Voilà no ar", "versão", monitor.Version, "endereço", "http://"+server.Addr, "plano", cfg.PlanFile)
+	slog.Info("Voilà no ar", "versão", version, "endereço", "http://"+server.Addr, "plano", cfg.PlanFile)
 	go server.Serve(listener)
 	err = m.Run(ctx)
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

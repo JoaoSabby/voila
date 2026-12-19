@@ -13,8 +13,7 @@ import (
 	"github.com/JoaoSabby/voila/internal/source"
 )
 
-// Version e a versao do Voilà, gravada na compilacao da release com
-// -ldflags "-X github.com/JoaoSabby/voila/internal/monitor.Version=0.1.0".
+// Version e a versao do Voilà enviada a tela. O comando voila a preenche com main.version.
 var Version = "dev"
 
 // Estados do pipeline.

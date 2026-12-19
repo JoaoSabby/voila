@@ -1,6 +1,6 @@
 # Imagem de teste do Voila: Oracle Linux 10 com R, o pipeline de teste desta pasta e o
 # binario voila. Construir na raiz do repositorio:
-#   docker build -f R/Dockerfile -t voila-teste .
+#   docker build -f examples/targets/Dockerfile -t voila-teste .
 #   docker run --rm -p 8765:8765 voila-teste
 # e abrir http://127.0.0.1:8765
 
@@ -23,10 +23,10 @@ RUN dnf install -y oracle-epel-release-el10 \
  && dnf clean all \
  && ln -s "/opt/R/${R_VERSION}/bin/R" /usr/local/bin/R \
  && ln -s "/opt/R/${R_VERSION}/bin/Rscript" /usr/local/bin/Rscript
-COPY R/install_packages.R /tmp/install_packages.R
+COPY examples/targets/install_packages.R /tmp/install_packages.R
 RUN Rscript /tmp/install_packages.R && rm /tmp/install_packages.R
 COPY --from=voila /voila /usr/local/bin/voila
-COPY R /app
+COPY examples/targets /app
 ENV VOILA_PIPELINE_PLAN_FILE=/voila/voila_pipeline_plan.json
 WORKDIR /app
 EXPOSE 8765
