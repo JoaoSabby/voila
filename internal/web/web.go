@@ -5,10 +5,12 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/JoaoSabby/voila/internal/monitor"
 )
@@ -19,7 +21,10 @@ var assets embed.FS
 // objectRows e quantas linhas do retorno de um no a tela mostra.
 const objectRows = 20
 
-// NewHandler monta as rotas: a tela, /api/state, /api/object e /api/history.
+// heartbeat e o intervalo do comentario de vida no SSE, para o proxy nao fechar a conexao.
+const heartbeat = 15 * time.Second
+
+// NewHandler monta as rotas: a tela, /api/state, /api/events, /api/object e /api/history.
 func NewHandler(m *monitor.Monitor, historyDir string) http.Handler {
 	static, _ := fs.Sub(assets, "assets")
 	history := os.DirFS(historyDir)
@@ -27,6 +32,9 @@ func NewHandler(m *monitor.Monitor, historyDir string) http.Handler {
 	mux.Handle("GET /", http.FileServerFS(static))
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, m.State())
+	})
+	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
+		streamState(w, r, m)
 	})
 	mux.HandleFunc("GET /api/object", func(w http.ResponseWriter, r *http.Request) {
 		obj, err := m.Object(r.URL.Query().Get("step"), objectRows)
@@ -64,4 +72,49 @@ func writeJSON(w http.ResponseWriter, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		slog.Warn("resposta", "erro", err)
 	}
+}
+
+// streamState envia o estado por Server-Sent Events: um evento a cada troca do estado e um
+// comentario de vida quando nada muda, ate o cliente desconectar.
+func streamState(w http.ResponseWriter, r *http.Request, m *monitor.Monitor) {
+	rc := http.NewResponseController(w)
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	// Sem buffer no proxy do RStudio Server e em nginx
+	h.Set("X-Accel-Buffering", "no")
+	beat := time.NewTicker(heartbeat)
+	defer beat.Stop()
+	for {
+		state, changed := m.Changes()
+		data, err := json.Marshal(state)
+		if err != nil {
+			slog.Warn("evento", "erro", err)
+			return
+		}
+		if !send(w, rc, "data: "+string(data)+"\n\n") {
+			return
+		}
+		beat.Reset(heartbeat)
+		for wait := true; wait; {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-changed:
+				wait = false
+			case <-beat.C:
+				if !send(w, rc, ": vivo\n\n") {
+					return
+				}
+			}
+		}
+	}
+}
+
+// send escreve um trecho do SSE e o entrega na hora; falso quando o cliente nao recebe mais.
+func send(w io.Writer, rc *http.ResponseController, text string) bool {
+	if _, err := io.WriteString(w, text); err != nil {
+		return false
+	}
+	return rc.Flush() == nil
 }

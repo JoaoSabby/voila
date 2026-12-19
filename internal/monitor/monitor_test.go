@@ -155,3 +155,23 @@ func TestReadDropsPreviousRun(t *testing.T) {
 		t.Fatalf("inicio %d, esperado %d", got.Started, start+400)
 	}
 }
+
+// Cada leitura troca o estado e fecha o canal entregue antes dela.
+func TestChangesClosesOnRefresh(t *testing.T) {
+	m := New(config.Config{HistoryDir: t.TempDir()}, nil)
+	_, changed := m.Changes()
+	select {
+	case <-changed:
+		t.Fatal("canal fechado antes da leitura")
+	default:
+	}
+	m.refresh(time.Now())
+	select {
+	case <-changed:
+	default:
+		t.Fatal("canal aberto depois da leitura")
+	}
+	if _, next := m.Changes(); next == changed {
+		t.Fatal("canal nao foi renovado")
+	}
+}
