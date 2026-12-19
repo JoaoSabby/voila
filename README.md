@@ -123,6 +123,8 @@ voila version
 Sem `-config`, o Voilà procura `voila.yaml` na pasta atual. A página fica em
 `http://<host>:<port>`. Para abrir de outra máquina, use um túnel SSH
 (`ssh -L 8765:127.0.0.1:8765 servidor`) em vez de expor a porta.
+A página usa módulos ES com `importmap` e exige navegador atual (Chrome, Edge ou Firefox de 2023
+em diante).
 
 ### voila.yaml
 
@@ -269,4 +271,6 @@ disponível no botão **Processados**.
 Código sob a licença indicada em [LICENSE](LICENSE). As fontes IBM Plex são distribuídas sob a
 SIL Open Font License 1.1 ([OFL.txt](internal/web/assets/vendor/fonts/OFL.txt)) e o
 highlight.js sob a licença BSD-3-Clause
-([highlight.LICENSE](internal/web/assets/vendor/highlight.LICENSE)).
+([highlight.LICENSE](internal/web/assets/vendor/highlight.LICENSE)). Preact, Preact Signals e htm
+são distribuídos sob a licença MIT ([preact](internal/web/assets/vendor/preact/LICENSE),
+[signals](internal/web/assets/vendor/signals/LICENSE), [htm](internal/web/assets/vendor/htm/LICENSE)).
