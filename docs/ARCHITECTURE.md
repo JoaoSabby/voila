@@ -1,6 +1,6 @@
 # Arquitetura e padrões do Voilà
 
-Regras que valem para todo o código do repositório, para pessoas e agentes. Decisão com
+Regras que valem para todo o código do repositório. Decisão com
 alternativas e histórico fica em `docs/design/`; aqui fica só a regra em vigor. Mudar uma regra
 é mudar este arquivo, no mesmo PR que a aplica.
 

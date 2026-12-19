@@ -1,0 +1,25 @@
+name: Relato de erro
+description: Algo no Voilà não funciona como deveria.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: O que aconteceu
+      description: O que a tela ou o comando mostrou, e o que era esperado.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Como reproduzir
+      description: Passos, trecho do plano JSON ou do log, se ajudar.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versão
+      description: Saída de `voila version`.
+    validations:
+      required: true
