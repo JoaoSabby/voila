@@ -203,28 +203,84 @@ Os alvos novos são só outras combinações de `GOARCH` e `GOAMD64` no `release
 
 ### 7.2 Estrutura
 
+O pacote segue o leiaute atual de pacotes R (`usethis`, `devtools`, `testthat` 3e, `roxygen2`
+com Markdown e `pkgdown`), com classes S7.
+
 ```text
 voilatargets/
-├── DESCRIPTION              # Imports: cli, glue, rlang, jsonlite, curl, callr,
-│                            #          targets, tarchetypes, autometric, logger
-├── NAMESPACE
+├── DESCRIPTION              # Imports: S7, cli, glue, rlang, purrr, jsonlite, curl,
+│                            #   callr, targets, tarchetypes, autometric, logger
+├── NAMESPACE                # gerado pelo roxygen2
+├── NEWS.md
+├── _pkgdown.yml
+├── air.toml                 # formatacao com o air
 ├── R/
+│   ├── VoilaServer.R        # classe S7: binario, URL e segredo do servico
+│   ├── VoilaPlan.R          # classe S7: plano, com a validacao do contrato v1
+│   ├── VoilaStep.R          # classe S7: passo do plano
 │   ├── InstallVoila.R       # baixa e confere o binario
 │   ├── StartVoila.R         # voila start e espera o /v1/health
 │   ├── StopVoila.R          # voila stop
 │   ├── MonitorPipeline.R    # recebe as fases e aplica os ganchos
 │   ├── RunPipeline.R        # monta e envia o plano e chama tar_make
-│   ├── BuildVoilaPlan.R     # interna: plano pelo tar_manifest e tar_network
+│   ├── BuildVoilaPlan.R     # interna: VoilaPlan pelo tar_manifest e tar_network
 │   ├── SendVoilaPlan.R      # interna: POST /v1/plans com reserva em arquivo
+│   ├── ConvertPlanJson.R    # interna: VoilaPlan para o JSON do contrato
 │   ├── HookBeforeNode.R     # interna: logger do processo do no
-│   └── HookOuterNode.R      # interna: erro no log e telemetria em volta do no
-├── tests/testthat/          # inclui o teste de contrato contra o binario real
+│   ├── HookOuterNode.R      # interna: erro no log e telemetria em volta do no
+│   └── zzz.R                # .onLoad com S7::methods_register()
+├── tests/testthat/
+│   ├── _snaps/              # mensagens de erro conferidas por snapshot
+│   ├── fixtures/            # exemplos do contrato v1, os mesmos do Voila
+│   └── test-<Funcao>.R      # um arquivo de teste por arquivo de R/
 └── vignettes/uso.qmd
 ```
 
-Uma função por arquivo, nomes em PascalCase com verbo + objeto, parâmetros em camelCase.
+### 7.3 Classes S7
 
-### 7.3 Uso
+As classes guardam o que precisa estar certo antes de sair do R. Um plano inválido falha no
+R, com mensagem clara, e não vira um `400` no meio do pipeline.
+
+| Classe | Propriedades | Validação |
+| :--- | :--- | :--- |
+| `VoilaStep` | `STEP`, `OPERATION`, `PHASE`, `STAGE`, `DEPENDS` | `STEP` com um único valor não vazio |
+| `VoilaPlan` | `PLAN_VERSION`, `RUN`, `PROCESS`, `PIPELINE`, `DETAIL`, `STORE`, `WORKERS`, `SOURCES`, `STEPS` (lista de `VoilaStep`) | as mesmas regras do Go: `STORE` preenchido, adaptador conhecido, passos sem repetição, dependências presentes |
+| `VoilaServer` | `binaryFile`, `configFile`, `url`, `tokenFile` | URL `http` ou `https`; arquivo do segredo existente quando informado |
+
+- As propriedades de `VoilaStep` e `VoilaPlan` têm os nomes do contrato JSON, em maiúsculas,
+  como os campos que espelham um contrato externo. A conversão para JSON não precisa de tabela
+  de nomes.
+- A regra de validação existe nos dois lados: no Go, que é a autoridade, e no R, para falhar
+  cedo. Os mesmos exemplos de `fixtures/` (cópia de `internal/source/testdata/v1/`) rodam nos
+  testes dos dois lados, e o teste de contrato contra o binário real pega qualquer diferença.
+- `print()` de `VoilaPlan` mostra as fases e os passos, para conferir o plano antes de rodar.
+
+### 7.4 Padrões de código
+
+O pacote segue a skill de desenvolvimento R do projeto e o padrão atual de pacotes:
+
+- Uma função por arquivo, com o nome da função. Funções em PascalCase com verbo + objeto,
+  parâmetros e variáveis em camelCase.
+- Sem `for`, `while` ou `repeat`, também nos testes: iteração com `purrr::map*` ou a família
+  `apply`.
+- Sem `sprintf`, `format`, `sub`, `gsub`, `regmatches`, `data.frame`, `<<-` ou `T`/`F`. Texto
+  com `glue` e `stringi`; tabelas em `tibble`.
+- Pipe nativo `|>`. Código formatado com `air format .`, até 100 colunas.
+- Cada passo em um bloco com comentário `#`; os blocos do fluxo abrem com `##`, que formam o
+  fluxo lógico do cabeçalho. Comentários sem acento.
+- `return()` explícito, com uma variável ou `invisible(TRUE)`, precedido de comentário.
+- Erros com `cli::cli_abort()`, uma mensagem glue com acentos e `call = caller_env()`. Nenhum
+  aviso emitido e nenhum erro engolido.
+- Todas as funções têm cabeçalho roxygen2 no padrão do projeto (`@title`, `@description`,
+  `@param`, `@details` com o fluxo e as funções chamadas, `@returns`, `@examples`). As
+  internas levam `@noRd`, para não entrar no índice do `pkgdown`. As públicas entram no
+  `_pkgdown.yml`.
+- Teste por arquivo em `tests/testthat/test-<Funcao>.R`. Mensagens de erro conferidas com
+  `expect_snapshot(error = TRUE)`.
+- Toda mudança visível ao usuário ganha um item no `NEWS.md`.
+- Nenhuma referência a ferramentas de IA em arquivos do pacote.
+
+### 7.5 Uso
 
 No `_targets.R`, as fases entram com nome, na ordem do processo:
 
@@ -239,29 +295,29 @@ MonitorPipeline(
 No script que executa, `RunPipeline()` substitui `tar_make()`:
 
 ```r
-StartVoila(configFile = "voila.yaml")
+voilaServer <- StartVoila(configFile = "voila.yaml")
 RunPipeline(
+  voilaServer = voilaServer,
   run = "20261220T080000",
   pipeline = "vendas",
   detail = "loja 12"
 )
 ```
 
-### 7.4 Funções públicas
+### 7.6 Funções públicas
 
 | Função | Faz | Devolve |
 | :--- | :--- | :--- |
 | `InstallVoila(version, binDir, archiveFile = NULL)` | baixa ou copia o binário e confere o SHA-256 | caminho do binário |
-| `StartVoila(configFile)` | instala se faltar, roda `voila start`, espera o `/v1/health` | URL do Voilà |
-| `StopVoila(configFile)` | roda `voila stop` | `invisible(TRUE)` |
+| `StartVoila(configFile)` | instala se faltar, roda `voila start`, espera o `/v1/health` | `VoilaServer` |
+| `StopVoila(voilaServer)` | roda `voila stop` | `invisible(TRUE)` |
 | `MonitorPipeline(...)` | recebe as fases nomeadas e aplica os ganchos a todos os nós | lista de targets |
-| `RunPipeline(run, pipeline, detail)` | monta e envia o plano e chama `tar_make()` | `invisible(TRUE)` |
+| `RunPipeline(voilaServer, run, pipeline, detail)` | monta o `VoilaPlan`, envia e chama `tar_make()` | `invisible(TRUE)` |
 
 `WORKERS` vem do controlador `crew` declarado em `tar_option_set()`. A URL e o arquivo do
-segredo vêm de `VOILA_URL` e `VOILA_TOKEN_FILE`, ou das opções `voilatargets.url` e
-`voilatargets.tokenFile`.
+segredo vêm do `voila.yaml` lido por `StartVoila()`.
 
-### 7.5 Como o plano é montado
+### 7.7 Como o plano é montado
 
 O `examples/targets` monta o plano lendo o texto do `BuildPipeline.R` com expressões regulares.
 Uma mudança de formatação do código quebra o plano. O pacote troca isso pela API do `targets`:
@@ -277,7 +333,7 @@ Uma mudança de formatação do código quebra o plano. O pacote troca isso pela
 As duas leituras rodam juntas em um processo `callr`, para não carregar os pacotes do pipeline
 na sessão de quem chama.
 
-### 7.6 Ganchos
+### 7.8 Ganchos
 
 `MonitorPipeline()` aplica `tar_hook_before()` e `tar_hook_outer()` do `tarchetypes` a todos os
 nós, com o que hoje está em `HookBeforeOperation`, `HookOuterOperation` e nas funções
@@ -285,7 +341,7 @@ nós, com o que hoje está em `HookBeforeOperation`, `HookOuterOperation` e nas 
 memória pelo `autometric`. Os arquivos vão para os caminhos de `SOURCES` do plano, que o
 Voilà já lê.
 
-### 7.7 Falhas
+### 7.9 Falhas
 
 | Situação | Comportamento |
 | :--- | :--- |
