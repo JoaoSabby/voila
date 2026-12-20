@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/JoaoSabby/voila/compare/v1.1.1...v1.2.0) (2026-12-20)
+
+
+### Features
+
+* entrada por API (protocolo v1) e comando voila agent ([c0618ff](https://github.com/JoaoSabby/voila/commit/c0618ff8754d5aa3dd4ce3b5caf80dd44943485d))
+
 ## [1.1.1](https://github.com/JoaoSabby/voila/compare/v1.1.0...v1.1.1) (2026-12-20)
 
 
