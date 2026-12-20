@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/JoaoSabby/voila/compare/v1.1.0...v1.1.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* correções da auditoria (events.jsonl, memória do log, histórico, comando e daemon) ([932142d](https://github.com/JoaoSabby/voila/commit/932142dafec2d8312beef57aff0208cb086603a3))
+
 ## [1.1.0](https://github.com/JoaoSabby/voila/compare/v1.0.0...v1.1.0) (2026-12-20)
 
 
