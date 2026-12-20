@@ -41,6 +41,9 @@ func TestStatus(t *testing.T) {
 		{"entre nos", map[string]string{"a": "completed"}, alive, false, StatusRunning},
 		{"parado sem processo", map[string]string{"a": "completed"}, dead, false, StatusInterrupted},
 		{"sem atividade", map[string]string{}, 0, true, StatusInterrupted},
+		{"eventos rodando", map[string]string{"a": "dispatched"}, 0, false, StatusRunning},
+		{"eventos caiu no meio", map[string]string{"a": "dispatched"}, 0, true, StatusInterrupted},
+		{"targets com passo longo e processo vivo", map[string]string{"a": "dispatched"}, alive, true, StatusRunning},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -173,5 +176,55 @@ func TestChangesClosesOnRefresh(t *testing.T) {
 	}
 	if _, next := m.Changes(); next == changed {
 		t.Fatal("canal nao foi renovado")
+	}
+}
+
+// O historico guarda as ultimas execucoes (RUN) gravadas; zero guarda todas
+func TestPruneRuns(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	for k, run := range []string{"antigo", "medio", "novo"} {
+		path := filepath.Join(dir, run)
+		write(t, filepath.Join(path, "p_d.json"), "{}")
+		at := now.Add(time.Duration(k-3) * time.Hour)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(dir, "solto.json"), "{}")
+	if err := pruneRuns(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 4 {
+		t.Fatalf("zero deve guardar tudo: %v", entries)
+	}
+	if err := pruneRuns(dir, 2); err != nil {
+		t.Fatal(err)
+	}
+	for run, kept := range map[string]bool{"antigo": false, "medio": true, "novo": true, "solto.json": true} {
+		if _, err := os.Stat(filepath.Join(dir, run)); (err == nil) != kept {
+			t.Errorf("%s: mantido %v, esperado %v", run, err == nil, kept)
+		}
+	}
+}
+
+// Ferramenta fora do targets que cai no meio de um passo, deixando uma linha quebrada:
+// a leitura segue e, depois do silencio, o pipeline aparece interrompido
+func TestEventsPipelineCrashMidStep(t *testing.T) {
+	store := t.TempDir()
+	plan := filepath.Join(store, "plan.json")
+	write(t, plan, `{"PIPELINE":"p","STORE":"`+store+`","SOURCES":{"ADAPTER":"events"},"STEPS":[{"STEP":"a"},{"STEP":"b"}]}`)
+	write(t, filepath.Join(store, "events.jsonl"),
+		`{"STEP":"a","STATE":"completed"}`+"\n"+`{"STEP":"b","STA`+"\n"+`{"STEP":"b","STATE":"dispatched"}`+"\n")
+	p, err := source.ReadPlan(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newActive(plan, time.Now(), p)
+	if got := a.read(time.Now(), time.Hour); got.Status != StatusRunning || got.Steps["b"] != "dispatched" {
+		t.Fatalf("em execucao: %+v", got)
+	}
+	if got := a.read(time.Now().Add(2*time.Hour), time.Hour); got.Status != StatusInterrupted {
+		t.Fatalf("depois do silencio: %q", got.Status)
 	}
 }

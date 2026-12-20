@@ -96,32 +96,35 @@ func TestParseNumber(t *testing.T) {
 func TestTailIncrementalAndTruncate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.log")
 	tail := NewTail(path)
-	if lines, err := tail.Lines(); err != nil || len(lines) != 0 {
+	if lines, _, err := tail.Lines(); err != nil || len(lines) != 0 {
 		t.Fatal("arquivo ausente deve dar zero linhas")
 	}
 	write(t, path, "um\ndo")
-	lines, _ := tail.Lines()
+	lines, _, _ := tail.Lines()
 	if len(lines) != 1 {
 		t.Fatalf("linha incompleta nao pode entrar: %q", lines)
 	}
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString("is\ntres\n")
 	f.Close()
-	lines, _ = tail.Lines()
-	if len(lines) != 3 || string(lines[1]) != "dois" {
-		t.Fatalf("%q", lines)
+	lines, reset, _ := tail.Lines()
+	if len(lines) != 2 || string(lines[0]) != "dois" || reset {
+		t.Fatalf("so as linhas novas: %q %v", lines, reset)
+	}
+	if lines, _, _ = tail.Lines(); len(lines) != 0 {
+		t.Fatalf("sem gravacao nova, nada: %q", lines)
 	}
 	write(t, path, "novo\n")
-	lines, _ = tail.Lines()
-	if len(lines) != 1 || string(lines[0]) != "novo" {
-		t.Fatalf("arquivo encolhido deve recomecar: %q", lines)
+	lines, reset, _ = tail.Lines()
+	if len(lines) != 1 || string(lines[0]) != "novo" || !reset {
+		t.Fatalf("arquivo encolhido deve recomecar: %q %v", lines, reset)
 	}
 }
 
 func TestReadLogAndTime(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pipeline.log")
 	write(t, path, `{"LOG_TIME":"2026-12-15 07:00:01.250","OPERATION":"A","BLOCK":"b"}`+"\nnao json\n"+`{"LOG_TIME":"2026-12-15T07:00:02Z"}`+"\n")
-	log := NewLog(path)
+	log := NewLog(path, 100)
 	lines, err := log.Read()
 	if err != nil || len(lines) != 2 {
 		t.Fatalf("%v %v", lines, err)
@@ -176,13 +179,37 @@ func TestTelemetryLatestRunAndPeak(t *testing.T) {
 func TestReadEvents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	write(t, path, `{"STEP":"a","STATE":"dispatched"}`+"\n"+`{"STEP":"a","STATE":"errored","ERROR":"x","SECONDS":3}`+"\n")
-	states, metas, err := ReadEvents(NewTail(path))
+	events := NewEvents(path)
+	states, metas, err := events.Read()
 	if err != nil || states["a"] != "errored" || metas["a"].Error != "x" || metas["a"].Seconds != 3 {
 		t.Fatalf("%v %v %v", states, metas, err)
 	}
-	write(t, path, "{\n")
-	if _, _, err := ReadEvents(NewTail(path)); err == nil {
-		t.Fatal("linha invalida deve dar erro")
+	// Linha quebrada (gravador caiu no meio) nao congela as seguintes
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"STEP":"b","STA` + "\n" + `{"STEP":"b","STATE":"completed"}` + "\n")
+	f.Close()
+	if states, _, err = events.Read(); err != nil || states["a"] != "errored" || states["b"] != "completed" {
+		t.Fatalf("depois da linha quebrada: %v %v", states, err)
+	}
+	write(t, path, `{"STEP":"c","STATE":"dispatched"}`+"\n")
+	if states, metas, _ = events.Read(); len(states) != 1 || states["c"] != "dispatched" || len(metas) != 0 {
+		t.Fatalf("arquivo recriado deve recomecar: %v %v", states, metas)
+	}
+}
+
+// O log guarda so as ultimas linhas, com a posicao original de cada uma no arquivo
+func TestLogKeepsLastLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pipeline.log")
+	write(t, path, `{"B":0}`+"\n"+`{"B":1}`+"\n"+`{"B":2}`+"\n")
+	log := NewLog(path, 2)
+	if lines, _ := log.Read(); len(lines) != 2 || lines[0]["_n"] != 1 || lines[1]["_n"] != 2 {
+		t.Fatalf("primeira leitura: %v", lines)
+	}
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"B":3}` + "\n")
+	f.Close()
+	if lines, _ := log.Read(); len(lines) != 2 || lines[0]["_n"] != 2 || lines[1]["_n"] != 3 {
+		t.Fatalf("depois de crescer: %v", lines)
 	}
 }
 

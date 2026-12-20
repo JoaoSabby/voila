@@ -14,18 +14,19 @@ import (
 // linha na tela mesmo quando so as ultimas sao enviadas.
 type LogLine map[string]any
 
-// Log le o pipeline.log pelo tail e converte cada linha uma unica vez.
+// Log le o pipeline.log pelo tail, converte cada linha uma unica vez e guarda so as
+// ultimas, para a memoria nao crescer com o tamanho do log.
 type Log struct {
 	tail   *Tail
-	resets int
+	keep   int
 	read   int
 	lines  []LogLine
 	warned bool // o aviso de linha fora do formato sai uma vez por arquivo
 }
 
-// NewLog cria o leitor do log, que pode ainda nao existir.
-func NewLog(path string) *Log {
-	return &Log{tail: NewTail(path)}
+// NewLog cria o leitor do log, que pode ainda nao existir, guardando as ultimas keep linhas.
+func NewLog(path string, keep int) *Log {
+	return &Log{tail: NewTail(path), keep: keep}
 }
 
 // Path devolve o caminho lido.
@@ -33,21 +34,24 @@ func (l *Log) Path() string {
 	return l.tail.Path()
 }
 
-// Read devolve todas as linhas lidas ate agora, numa copia que o chamador pode alterar.
+// Read devolve as ultimas linhas lidas ate agora, numa copia que o chamador pode alterar.
 // A entrada e JSON Lines (https://jsonlines.org). Linha que nao e um objeto JSON e ignorada,
 // com um aviso por arquivo: o log pode receber texto de outras bibliotecas.
 func (l *Log) Read() ([]LogLine, error) {
-	raw, err := l.tail.Lines()
+	raw, reset, err := l.tail.Lines()
 	if err != nil {
 		return nil, err
 	}
-	if l.tail.resets != l.resets {
-		l.resets, l.read, l.lines, l.warned = l.tail.resets, 0, nil, false
+	if reset {
+		l.read, l.lines, l.warned = 0, nil, false
 	}
-	for n := l.read; n < len(raw); n++ {
+	// Linhas anteriores as ultimas keep sairiam no corte abaixo; nem sao convertidas
+	skip := max(0, len(raw)-l.keep)
+	for k, text := range raw[skip:] {
+		n := l.read + skip + k
 		var line LogLine
 		// null e JSON valido e deixa line nil
-		if json.Unmarshal(raw[n], &line) != nil || line == nil {
+		if json.Unmarshal(text, &line) != nil || line == nil {
 			if !l.warned {
 				l.warned = true
 				slog.Warn("linha do log não é um objeto JSON Lines; ignorada", "arquivo", l.Path(), "linha", n+1)
@@ -60,7 +64,10 @@ func (l *Log) Read() ([]LogLine, error) {
 		}
 		l.lines = append(l.lines, line)
 	}
-	l.read = len(raw)
+	l.read += len(raw)
+	if over := len(l.lines) - l.keep; over > 0 {
+		l.lines = slices.Delete(l.lines, 0, over)
+	}
 	return slices.Clone(l.lines), nil
 }
 
