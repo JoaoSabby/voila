@@ -195,6 +195,7 @@ func parseList(text string) []int {
 	return out
 }
 
+// scanLines chama line para cada linha do arquivo.
 func scanLines(path string, line func(string)) error {
 	file, err := os.Open(path)
 	if err != nil {
@@ -211,6 +212,7 @@ func scanLines(path string, line func(string)) error {
 	return nil
 }
 
+// sortedKeys devolve as chaves do mapa em ordem crescente.
 func sortedKeys(m map[int][]float64) []int {
 	keys := make([]int, 0, len(m))
 	for k := range m {

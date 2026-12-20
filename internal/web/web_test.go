@@ -14,7 +14,7 @@ import (
 	"github.com/JoaoSabby/voila/internal/config"
 	"github.com/JoaoSabby/voila/internal/host"
 	"github.com/JoaoSabby/voila/internal/monitor"
-	"github.com/JoaoSabby/voila/internal/source"
+	"github.com/JoaoSabby/voila/internal/protocol"
 )
 
 func TestHandlerRoutes(t *testing.T) {
@@ -25,7 +25,7 @@ func TestHandlerRoutes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(history, "r1", "p.json"), []byte(`{"status":"done"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := NewHandler(monitor.New(config.Config{HistoryDir: history}, nil), history)
+	h := NewHandler(monitor.New(config.Config{HistoryDir: history}, nil), history, "")
 	cases := []struct {
 		url  string
 		code int
@@ -58,9 +58,9 @@ func TestPageTypesMatchState(t *testing.T) {
 	property := regexp.MustCompile(`(?m)^ +\* @property \{.+\} (\S+)`)
 	types := map[string]any{
 		"State": monitor.State{}, "Host": host.Snapshot{}, "Pipeline": monitor.Pipeline{},
-		"HistoryEntry": monitor.HistoryEntry{}, "Plan": source.Plan{}, "Service": source.Service{},
-		"Sources": source.Sources{}, "Step": source.Step{}, "Meta": source.Meta{},
-		"Series": source.Series{}, "StepObject": source.Object{},
+		"HistoryEntry": monitor.HistoryEntry{}, "Plan": protocol.Plan{}, "Service": protocol.Service{},
+		"Step": protocol.Step{}, "Meta": monitor.Meta{}, "Series": monitor.Series{},
+		"StepObject": monitor.Object{}, "WorkerLine": monitor.WorkerLine{},
 	}
 	for name, value := range types {
 		_, block, found := strings.Cut(string(script), "@typedef {object} "+name)

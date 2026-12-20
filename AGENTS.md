@@ -14,21 +14,24 @@ prevalecem.
 ## O que é o Voilà
 
 Painel web que acompanha a execução de pipelines, independente da linguagem do pipeline. Um
-binário Go único lê o plano JSON, o store do `targets` ou o `events.jsonl`, o log e a
-telemetria, calcula o estado e o entrega em JSON a uma página embutida. Roda em servidor sem
+binário Go único é o painel, que recebe o plano e o andamento por uma API HTTP (protocolo v1),
+calcula o estado e o entrega em JSON a uma página embutida, e o agente (`voila agent`), que lê
+o store do `targets`, o log e a telemetria na máquina do pipeline e envia ao painel. Roda em servidor sem
 internet, muitas vezes atrás do proxy do RStudio Server.
 
 ## Mapa do código
 
 | Caminho | O que fazer lá |
 | :--- | :--- |
-| `cmd/voila` | Comandos (`serve`, `start`, `stop`, `status`, `version`) e montagem das peças; versão em `main.version` |
+| `cmd/voila` | Comandos (`serve`, `start`, `stop`, `status`, `agent`, `version`) e montagem das peças; versão em `main.version` |
 | `internal/config` | Leitura e validação do `voila.yaml` |
 | `internal/daemon` | Serviço permanente e arquivo de pid |
 | `internal/host` | Núcleos e memória lidos de `/proc` |
-| `internal/source` | Leitores do plano, do store, do log, dos eventos e da telemetria |
-| `internal/monitor` | Ciclo de leitura, estado (`State`), falhas isoladas (`keep`) e histórico |
-| `internal/web` | Rotas HTTP (`/api/state`, `/api/events`, `/api/object`, `/api/history`) e a página em `assets/` |
+| `internal/protocol` | Tipos e validação do protocolo v1; exemplos de referência em `testdata/v1` |
+| `internal/source` | Leitores do store, do log, da telemetria e do log do crew, usados pelo agente |
+| `internal/agent` | `voila agent`: leitura das fontes, fila local, envio e sinal de vida |
+| `internal/monitor` | Estado dos pipelines montado pelos registros (`State`), falhas isoladas (`keep`) e histórico |
+| `internal/web` | Rotas da página (`/api/state`, `/api/events`, `/api/object`, `/api/history`), rotas `/v1/` e a página em `assets/` |
 | `examples/targets` | Pipeline R de teste e Dockerfile; não faz parte do binário |
 | `docs/design` | Decisões com alternativas descartadas; não reabra uma decisão registrada sem pedido |
 | `vendor` | Dependências Go; não edite à mão, use `go mod vendor` |

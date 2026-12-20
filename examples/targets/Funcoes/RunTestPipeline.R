@@ -29,11 +29,44 @@ RunTestPipeline <- function(storeRoot, testRun, testPipeline, testScenario){
     store = storePipeline
   )
 
-  ## Cria a pasta do log antes de os nos gravarem nela
-  dir.create(
-    path = file.path(storePipeline, "logger"),
+  ## Cria as pastas do log, da telemetria e da saida dos workers antes de os nos gravarem nelas
+
+  # Pastas dentro do store da unidade
+  pathLogger <- file.path(storePipeline, "logger")
+  pathTelemetry <- file.path(storePipeline, "telemetry")
+  pathCrewLog <- file.path(storePipeline, "crew")
+
+  # Garante as pastas
+  walk(
+    .x = c(pathLogger, pathTelemetry, pathCrewLog),
+    .f = dir.create,
     recursive = TRUE,
     showWarnings = FALSE
+  )
+
+  ## Liga a unidade ao Voila: o voilatargets monta o plano e sobe o agente, que acompanha o
+  ## tar_make sem nenhuma mudanca no pipeline
+
+  # Fase de cada no, lida dos arquivos BuildPipeline<Fase>, onde cada no e "nome = Funcao("
+  phaseLines <- ReadPipelinePhaseLines()
+  nodeNames <- str_match(
+    phaseLines$LINE_TEXT,
+    "^\\s*([A-Za-z_][A-Za-z0-9_]*) = [A-Za-z_][A-Za-z0-9_]*[(]"
+  )[, 2L]
+  pipelinePhases <- split(
+    x = nodeNames[!is.na(nodeNames)],
+    f = phaseLines$PHASE[!is.na(nodeNames)]
+  )
+
+  # Caminhos e identificacao da unidade; run agrupa as quatro unidades no historico
+  tar_voila_config_set(
+    tar_voila_targets_store = storePipeline,
+    tar_voila_targets_crew_log_dir = pathCrewLog,
+    tar_voila_logger_file = file.path(pathLogger, "pipeline.log"),
+    tar_voila_autometric_dir = pathTelemetry,
+    tar_voila_run_id = testRun,
+    tar_voila_pipeline_name = testPipeline,
+    phases = pipelinePhases
   )
 
   ## Define o contexto lido pelos nos nos processos do crew
@@ -43,9 +76,16 @@ RunTestPipeline <- function(storeRoot, testRun, testPipeline, testScenario){
     VOILA_TEST_PROCESS = "VoilaTest",
     VOILA_TEST_RUN = testRun,
     VOILA_TEST_PIPELINE = testPipeline,
-    VOILA_TEST_DETAIL = as.character(testDetail),
+    VOILA_TEST_TELEMETRY = pathTelemetry,
+    VOILA_TEST_CREW_LOG = pathCrewLog,
     VOILA_TEST_SCENARIO = testScenario,
     VOILA_TEST_WORKERS = "3"
+  )
+
+  ## Sobe o agente do Voila; o plano le o _targets.R com o mesmo ambiente do tar_make
+  with_envvar(
+    new = testEnvironment,
+    code = tar_voila_start()
   )
 
   ## Executa o pipeline; o erro do cenario error e esperado e nao interrompe os demais
@@ -66,13 +106,18 @@ RunTestPipeline <- function(storeRoot, testRun, testPipeline, testScenario){
     return(invisible(TRUE))
   }
 
-  # Passos que voltam a rodar; o plano e regravado para o monitor ver a nova execucao
+  # Passo que volta a rodar
   tar_invalidate(
-    names = c("pipelinePlan", "profileSales"),
+    names = "profileSales",
     store = storePipeline
   )
 
-  # Segunda execucao no mesmo store
+  # Segunda execucao no mesmo store, com um agente novo; o mesmo run e pipeline substituem o
+  # retrato da primeira no historico
+  with_envvar(
+    new = testEnvironment,
+    code = tar_voila_start()
+  )
   with_envvar(
     new = testEnvironment,
     code = tar_make(store = storePipeline)

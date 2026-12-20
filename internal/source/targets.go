@@ -1,3 +1,6 @@
+// Package source lê, na máquina do pipeline, o que o targets e as bibliotecas dele gravam: o
+// store (estados, metadados e processo), o log, a telemetria do autometric, o log dos workers do
+// crew e o retorno dos nós. Quem usa é o agente; o servidor não abre arquivos do pipeline.
 package source
 
 import (
@@ -71,7 +74,9 @@ func ReadProcess(store string) (pid int, created int64, err error) {
 		case "pid":
 			pid, _ = strconv.Atoi(f[1])
 		case "created":
-			created, _ = ParseLogTime(f[1])
+			if t, ok := ParseLogTime(f[1]); ok {
+				created = t.UnixMilli()
+			}
 		}
 	})
 	return pid, created, err

@@ -2,7 +2,7 @@ BuildPipeline <- function(){
 
   ## Junta as fases na ordem do processo
   pipeline <- list(
-    # Grava o plano do monitor e confere o arquivo de origem
+    # Confere o arquivo de origem
     BuildPipelineVerification(),
     # Extrai e carrega vendas e clientes
     BuildPipelineExtraction(),
@@ -14,7 +14,7 @@ BuildPipeline <- function(){
     BuildPipelineConclusion()
   )
 
-  ## Envolve a funcao de cada no com o registro de erro no log e a telemetria
+  ## Envolve a funcao de cada no com o registro de erro no log
   pipeline <- tar_hook_outer(
     targets = pipeline,
     hook = HookOuterOperation(.x)

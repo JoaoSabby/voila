@@ -3,6 +3,7 @@
 
 # Pacotes e funcoes do projeto
 library(targets)
+library(voilatargets)
 tar_config_set(script = file.path(getwd(), "_targets.R"))
 source("_Setup.R")
 

@@ -1,16 +1,14 @@
 # Configuracao do Voila no conteiner de teste
 
-# Arquivo json com o plano de execucao do pipeline
-voila_pipeline_plan_file: /voila/voila_pipeline_plan.json
-
 # Pasta do historico, fora dos stores
 voila_historical_dir: /voila/historical
 
 # Pasta para log do voila
 voila_log_file: /voila/log
 
-# Endereco da pagina (padrao: 127.0.0.1)
-host: 0.0.0.0
+# Endereco da pagina e da API: loopback, sem segredo nem TLS; o conteiner roda com a rede
+# do host (docker run --network host)
+host: 127.0.0.1
 
 # Porta da pagina (padrao: 8765)
 port: 8765

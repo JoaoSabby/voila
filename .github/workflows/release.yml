@@ -1,6 +1,6 @@
 # Release a partir dos commits: o Release Please mantem aberto um PR de release com o
 # CHANGELOG.md e a proxima versao, calculada pelos Conventional Commits. O merge desse PR
-# cria a tag e a release; so entao o binario do Linux e compilado e anexado.
+# cria a tag e a release; so entao os binarios do Linux (amd64 e arm64) sao compilados e anexados.
 # Pela aba Actions (Run workflow) tambem se publica a release de um commit escolhido.
 name: release
 
@@ -57,26 +57,29 @@ jobs:
       - name: Testes
         run: go vet ./... && go test -race ./...
 
-      - name: Binario
+      # Um binario por arquitetura, para qualquer CPU dela: GOAMD64=v1 roda em todo x86-64
+      - name: Binarios
         env:
           CGO_ENABLED: "0"
           GOOS: linux
-          GOARCH: amd64
-          GOAMD64: v4
+          GOAMD64: v1
         run: |
           v_version="${TAG#v}"
-          go build -trimpath -ldflags "-s -w -X main.version=${v_version}" -o voila ./cmd/voila
           v_files="voila README.md LICENSE"
           [ -f CHANGELOG.md ] && v_files="${v_files} CHANGELOG.md"
-          tar -czf "voila-${v_version}-linux-amd64.tar.gz" ${v_files}
-          sha256sum "voila-${v_version}-linux-amd64.tar.gz" > "voila-${v_version}-linux-amd64.tar.gz.sha256"
+          for v_arch in amd64 arm64; do
+            GOARCH="${v_arch}" go build -trimpath -ldflags "-s -w -X main.version=${v_version}" -o voila ./cmd/voila
+            v_archive="voila-${v_version}-linux-${v_arch}.tar.gz"
+            tar -czf "${v_archive}" ${v_files}
+            sha256sum "${v_archive}" > "${v_archive}.sha256"
+          done
 
       - name: Anexo
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v_version="${TAG#v}"
-          v_assets=("voila-${v_version}-linux-amd64.tar.gz" "voila-${v_version}-linux-amd64.tar.gz.sha256")
+          v_assets=(voila-"${v_version}"-linux-*.tar.gz voila-"${v_version}"-linux-*.tar.gz.sha256)
           if gh release view "${TAG}" > /dev/null 2>&1; then
             gh release upload "${TAG}" "${v_assets[@]}" --clobber
           else

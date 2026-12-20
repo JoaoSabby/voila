@@ -31,3 +31,16 @@ func TestParseArgs(t *testing.T) {
 		t.Errorf("-h: %v", err)
 	}
 }
+
+// O agente exige plano, store e servidor; as fontes são opcionais
+func TestParseAgentArgs(t *testing.T) {
+	opt, err := parseAgentArgs([]string{"-plan", "p.json", "-store", "/s", "-url", "http://127.0.0.1:8765", "-log-file", "/l"})
+	if err != nil || opt.PlanFile != "p.json" || opt.Store != "/s" || opt.LogFile != "/l" || opt.TelemetryDir != "" {
+		t.Fatalf("%+v %v", opt, err)
+	}
+	for _, args := range [][]string{{"-plan", "p.json", "-store", "/s"}, {"-plan", "p.json", "-store", "/s", "-url", "u", "solto"}} {
+		if _, err := parseAgentArgs(args); err == nil {
+			t.Errorf("%q: esperava erro", args)
+		}
+	}
+}

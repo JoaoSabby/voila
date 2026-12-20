@@ -36,13 +36,13 @@ import {highlight} from "./syntax.js";
  * @property {number} started
  * @property {number} [ended]
  * @property {number} elapsed
- * @property {string} planPath
- * @property {string} logFile
+ * @property {string} planId
  * @property {Plan} plan
  * @property {Record<string, string>} steps
  * @property {Record<string, Meta> | null} meta
  * @property {LogLine[] | null} log
  * @property {Record<string, Series> | null} telemetry
+ * @property {Record<string, WorkerLine[]> | null} workerLog Saida dos workers do crew, por worker
  */
 /**
  * @typedef {object} HistoryEntry Pipeline processado, aberto com ?hist=
@@ -50,22 +50,19 @@ import {highlight} from "./syntax.js";
  * @property {string} run
  * @property {string} process
  * @property {string} pipeline
- * @property {string} detail
  * @property {"running" | "error" | "done" | "interrupted"} status
  * @property {number} started
  * @property {number} elapsed
  */
 /**
- * @typedef {object} Plan Plano gravado pelo pipeline
+ * @typedef {object} Plan Plano recebido pela API (protocolo v1)
+ * @property {string} [PLAN_ID]
  * @property {number} PLAN_VERSION
- * @property {string} [RUN]
+ * @property {string} RUN
  * @property {string} PROCESS
  * @property {string} PIPELINE
- * @property {string} DETAIL
- * @property {string} STORE
  * @property {number} WORKERS
  * @property {Service[] | null} SERVICES
- * @property {Sources} SOURCES
  * @property {Step[]} STEPS
  */
 /**
@@ -76,11 +73,10 @@ import {highlight} from "./syntax.js";
  * @property {string} STATE
  */
 /**
- * @typedef {object} Sources
- * @property {string} ADAPTER
- * @property {string} LOGGER
- * @property {string} TELEMETRY
- * @property {string} EVENTS
+ * @typedef {object} WorkerLine Linha da saida de um worker; t em milissegundos
+ * @property {number} t
+ * @property {string} stream
+ * @property {string} message
  */
 /**
  * @typedef {object} Step
@@ -161,6 +157,8 @@ import {highlight} from "./syntax.js";
 const pad = (n) => String(n).padStart(2, "0");
 const clock = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600); return `${h ? h + ":" : ""}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
 const dur = (s) => s < 60 ? `${s.toFixed(1).replace(".", ",")} s` : clock(s);
+/** Hora local de um instante em milissegundos. @param {number} ms */
+const hms = (ms) => new Date(ms).toLocaleTimeString("pt-BR");
 const int = (n) => Number(n).toLocaleString("pt-BR");
 const dec = (v) => Number(v).toLocaleString("pt-BR", {minimumFractionDigits: 1, maximumFractionDigits: 1});
 const sql1 = (q) => highlight(String(q).replace(/\s+/g, " "), "sql");
@@ -239,7 +237,7 @@ function Spark({vals, w, h}){
 }
 
 /**
- * Monta as operacoes: estado do targets (ou events.jsonl) + log + telemetria + dependencias.
+ * Monta as operacoes: estado dos passos + log + telemetria + dependencias.
  * @param {Pipeline} p @param {number} now @returns {Op[]}
  */
 function build(p, now){
@@ -329,7 +327,7 @@ function Header(){
     ${conn || html`<span id="state"></span>`}<div class="svcs" id="svcs"></div><div class="overall"><div class="segs" id="segs"></div><div class="tally" id="tally"></div></div><div class="clock num" id="clock"></div>${button}`;
   const plan = v.unit.plan, [st, text] = STATUS[v.unit.status] || STATUS.running;
   const tally = /** @type {OpState[]} */ (["done", "pass", "run", "fail", "next", "wait", "skip"]).filter((s) => count(v, s));
-  return html`${brand}<div class="who"><small id="process">${plan.PROCESS}${histFile ? html` · <span class="snap">retrato · <a href="./">voltar ao vivo</a></span>` : ""}</small><b id="pipeline">${plan.PIPELINE} <span>${plan.DETAIL}</span></b></div>
+  return html`${brand}<div class="who"><small id="process">${plan.PROCESS}${histFile ? html` · <span class="snap">retrato · <a href="./">voltar ao vivo</a></span>` : ""}</small><b id="pipeline">${plan.PIPELINE} <span>${plan.RUN}</span></b></div>
     <${Panel} fallback=${fallback}>${conn || html`<span id="state" title=${S?.failures ? `Falha de leitura, com o último valor mantido: ${S.failures.join(", ")}` : ""}><${Badge} s=${st} text=${text}/></span>`}<//>
     <div class="svcs" id="svcs">${(plan.SERVICES || []).map((sv) => html`<div class="svc" title=${`${sv.NAME} ${sv.VERSION}: ${sv.STATE}`}><${Ic} n=${sv.KIND}/><b>${sv.NAME}<span>${sv.VERSION}</span></b><em>${sv.STATE}</em></div>`)}</div>
     <div class="overall"><div class="segs" id="segs">${v.ops.map((o) => html`<i class=${o.s} title=${o.OPERATION}></i>`)}</div><div class="tally" id="tally">${tally.map((s) => html`<${Badge} s=${s} text=${`${count(v, s)} ${LABEL[s]}`}/>`)}</div></div>
@@ -470,11 +468,12 @@ const visibleLines = (log) => log.map((r, k) => ({r, k: r._n ?? k})).filter(({r}
 
 function Log(){
   const v = /** @type {View} */ (view.value), unit = v.unit, log = unit.log || [];
-  const body = useRef(/** @type {HTMLElement | null} */ (null)), stick = useRef(true), plan = useRef(unit.planPath);
+  const body = useRef(/** @type {HTMLElement | null} */ (null)), stick = useRef(true), plan = useRef(unit.planId);
   // Outro pipeline: o item aberto era de outro log
-  if(plan.current !== unit.planPath){ plan.current = unit.planPath; queueMicrotask(() => { opened.value = null; }); }
+  if(plan.current !== unit.planId){ plan.current = unit.planId; queueMicrotask(() => { opened.value = null; }); }
   // A ultima linha entra na chave: o servidor manda so as ultimas e o total pode nao mudar
-  const key = `${unit.planPath}|${log.length}|${log.at(-1)?._n}|${tab.value}|${opened.value}`;
+  const workers = unit.workerLog || {}, worker = tab.value.startsWith("w:") ? workers[tab.value.slice(2)] || [] : null;
+  const key = `${unit.planId}|${log.length}|${log.at(-1)?._n}|${worker?.length}|${tab.value}|${opened.value}`;
   useLayoutEffect(() => {
     const el = body.current;
     if(!el) return;
@@ -494,10 +493,13 @@ function Log(){
     return html`<div class=${`ln ${t} ${isOpen ? "open" : ""}${hl}`} data-k=${k} data-op=${r.OPERATION} onClick=${() => { opened.value = opened.value === k ? null : k; }}><i class="bar"></i><span class="tt">${String(r.LOG_TIME ?? "").slice(11, 23)}</span>${lv}
       <span class="op-n">${r.OPERATION}</span><span class="tx">${tx}</span><span class="rw">${r.ROWS != null ? `${int(r.ROWS)} linhas` : ""}</span><${Ic} n="chev" cls="ch"/></div>${item}`;
   });
+  // Aba de um worker do crew: a saida dele, em texto livre
+  const shown = worker ? worker.map((w, k) => html`<div class="ln wk" data-k=${k}><i class="bar"></i><span class="tt">${hms(w.t)}</span><span class="tx">${w.message}</span></div>`) : lines;
+  const tabs = [...TABS.map(([k, t]) => [k, t, n[k]]), ...Object.keys(workers).sort().map((w) => [`w:${w}`, w, workers[w].length])];
   const onScroll = (e) => { const el = e.currentTarget; stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 4; };
-  return html`<div class="log-head"><span class="t">Log</span><code id="log-file">${unit.logFile || ""}</code><div class="tabs" id="tabs">${TABS.map(([k, t]) =>
-      html`<button data-k=${k} class=${`${k === tab.value ? "on" : ""} ${k === "err" && n.err ? "err" : ""}`} onClick=${() => { tab.value = k; }}>${t} ${n[k]}</button>`)}</div></div>
-    <div class=${"log-body" + (opened.value != null ? " has-open" : "")} id="log-body" ref=${body} onScroll=${onScroll}>${lines}</div>`;
+  return html`<div class="log-head"><span class="t">Log</span><div class="tabs" id="tabs">${tabs.map(([k, t, count]) =>
+      html`<button data-k=${k} class=${`${k === tab.value ? "on" : ""} ${k === "err" && n.err ? "err" : ""}`} onClick=${() => { tab.value = String(k); }}>${t} ${count}</button>`)}</div></div>
+    <div class=${"log-body" + (opened.value != null ? " has-open" : "")} id="log-body" ref=${body} onScroll=${onScroll}>${shown}</div>`;
 }
 
 // Processados: lista de retratos do historico
@@ -506,11 +508,11 @@ function HistoryList(){
   if(!items.length) return html`<p class="dep">Nenhum pipeline processado ainda.</p>`;
   const st = {done: "done", error: "fail", interrupted: "alert"};
   return html`<div class="hist">${items.map((h) => html`<a href=${"?hist=" + encodeURIComponent(h.file)} data-s=${h.status}><${Ic} n=${st[h.status] || "done"}/>
-    <b>${h.process} · ${h.pipeline} <span>${h.detail}</span></b><span>${h.run}</span><span>${clock(h.elapsed)}</span></a>`)}</div>`;
+    <b>${h.process} · ${h.pipeline}</b><span>${h.run}</span><span>${clock(h.elapsed)}</span></a>`)}</div>`;
 }
 
 // Sem pipeline: espera, com os processados para consulta
-const Waiting = () => html`<div class="end"><${Ic} n="clock"/><h2>Aguardando pipeline</h2><p>Nenhum plano encontrado na raiz dos stores. O Voilà troca para o pipeline assim que o primeiro nó gravar o plano.</p></div>
+const Waiting = () => html`<div class="end"><${Ic} n="clock"/><h2>Aguardando pipeline</h2><p>Nenhum plano recebido. O Voilà troca para o pipeline assim que o agente enviar o plano pela API.</p></div>
   <div class="lanes"><h3><${Ic} n="flag"/>Processados</h3><${HistoryList}/></div>`;
 
 function Main(){

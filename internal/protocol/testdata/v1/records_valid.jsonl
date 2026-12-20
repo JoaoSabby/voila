@@ -1,0 +1,11 @@
+{"SEQ":1,"KIND":"alive","TIME":"2026-12-20T08:00:00-03:00","PID":4242}
+{"SEQ":2,"KIND":"step","TIME":"2026-12-20T08:00:01-03:00","STEP":"extract","STATE":"dispatched"}
+{"SEQ":3,"KIND":"log","TIME":"2026-12-20T08:00:02-03:00","LINE":{"LOG_TIME":"2026-12-20 08:00:02","LOG_LEVEL":"INFO","OPERATION":"ExtractSales","BLOCK":"Le as vendas"}}
+{"SEQ":4,"KIND":"telemetry","TIME":"2026-12-20T08:00:02-03:00","STEP":"extract","PID":5151,"CPU":87.5,"RSS":104857600}
+{"SEQ":5,"KIND":"worker_log","TIME":"2026-12-20T08:00:02-03:00","WORKER":"voila_test-1","STREAM":"output","MESSAGE":"carregando pacotes"}
+{"SEQ":6,"KIND":"step","TIME":"2026-12-20T08:00:05-03:00","STEP":"extract","STATE":"completed","SECONDS":3.5,"BYTES":2048,"FORMAT":"parquet"}
+{"SEQ":7,"KIND":"object","TIME":"2026-12-20T08:00:05-03:00","STEP":"extract","COLUMNS":["TABLE_CODE","ROWS"],"ROWS":[["t1","10"]],"NUM_ROWS":1}
+{"SEQ":8,"KIND":"lineage","TIME":"2026-12-20T08:00:05-03:00","STEP":"extract"}
+{"SEQ":9,"KIND":"step","TIME":"2026-12-20T08:00:06-03:00","STEP":"load","STATE":"dispatched"}
+{"SEQ":10,"KIND":"step","TIME":"2026-12-20T08:00:09-03:00","STEP":"load","STATE":"completed","SECONDS":3}
+{"SEQ":11,"KIND":"end","TIME":"2026-12-20T08:00:10-03:00","STATE":"finished"}

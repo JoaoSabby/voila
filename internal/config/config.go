@@ -1,33 +1,39 @@
-// Package config le o arquivo voila.yaml.
+// Package config lê o arquivo voila.yaml.
 package config
 
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 )
 
-// Config descreve qual plano o Voilà acompanha, onde guarda o historico e o log, quantos
-// processos (RUN) o historico guarda e como serve a tela.
+// Config descreve onde o Voilà guarda o histórico e o log, quantas execuções (RUN) o histórico
+// guarda, em que endereço serve a página e a API e, fora do loopback, o segredo e o TLS da API.
 type Config struct {
-	PlanFile    string `yaml:"voila_pipeline_plan_file"`
 	HistoryDir  string `yaml:"voila_historical_dir"`
 	LogDir      string `yaml:"voila_log_file"`
 	Host        string `yaml:"host"`
 	Port        int    `yaml:"port"`
 	HistoryRuns int    `yaml:"voila_history_runs"`
+	TokenFile   string `yaml:"voila_api_token_file"`
+	TLSCertFile string `yaml:"voila_tls_cert_file"`
+	TLSKeyFile  string `yaml:"voila_tls_key_file"`
 }
 
-// PIDFile e o arquivo com o pid do servico, de nome fixo na pasta de log.
+// PIDFile é o arquivo com o pid do serviço, de nome fixo na pasta de log.
 func (c Config) PIDFile() string { return filepath.Join(c.LogDir, "voila.pid") }
 
-// LogFile e o log do servico, de nome fixo na pasta de log.
+// LogFile é o log do serviço, de nome fixo na pasta de log.
 func (c Config) LogFile() string { return filepath.Join(c.LogDir, "voila.log") }
 
-// Read le e valida o voila.yaml; caminhos relativos ficam relativos ao proprio arquivo.
+// HasTLS diz se o servidor responde por HTTPS.
+func (c Config) HasTLS() bool { return c.TLSCertFile != "" }
+
+// Read lê e valida o voila.yaml; caminhos relativos ficam relativos ao próprio arquivo.
 func Read(path string) (Config, error) {
 	text, err := os.ReadFile(path)
 	if err != nil {
@@ -37,8 +43,8 @@ func Read(path string) (Config, error) {
 	if err := yaml.Unmarshal(text, &cfg); err != nil {
 		return Config{}, fmt.Errorf("lendo %s: %w", path, err)
 	}
-	if cfg.PlanFile == "" || cfg.HistoryDir == "" || cfg.LogDir == "" {
-		return Config{}, errors.New("voila.yaml: voila_pipeline_plan_file, voila_historical_dir e voila_log_file são obrigatórios")
+	if cfg.HistoryDir == "" || cfg.LogDir == "" {
+		return Config{}, errors.New("voila.yaml: voila_historical_dir e voila_log_file são obrigatórios")
 	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		return Config{}, errors.New("voila.yaml: port fora do intervalo")
@@ -46,11 +52,26 @@ func Read(path string) (Config, error) {
 	if cfg.HistoryRuns < 0 {
 		return Config{}, errors.New("voila.yaml: voila_history_runs negativo")
 	}
+	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
+		return Config{}, errors.New("voila.yaml: voila_tls_cert_file e voila_tls_key_file vão juntos")
+	}
+	if !IsLoopback(cfg.Host) && (cfg.TokenFile == "" || !cfg.HasTLS()) {
+		return Config{}, fmt.Errorf("voila.yaml: com host %q, fora do loopback, a API exige voila_api_token_file, voila_tls_cert_file e voila_tls_key_file", cfg.Host)
+	}
 	base := filepath.Dir(path)
-	for _, p := range []*string{&cfg.PlanFile, &cfg.HistoryDir, &cfg.LogDir} {
-		if !filepath.IsAbs(*p) {
+	for _, p := range []*string{&cfg.HistoryDir, &cfg.LogDir, &cfg.TokenFile, &cfg.TLSCertFile, &cfg.TLSKeyFile} {
+		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(base, *p)
 		}
 	}
 	return cfg, nil
+}
+
+// IsLoopback diz se o endereço só aceita conexões da própria máquina.
+func IsLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

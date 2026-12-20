@@ -22,35 +22,6 @@ func write(t *testing.T, path, text string) {
 	}
 }
 
-func TestReadPlanDefaultsAndValidation(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "logger", "monitor_plan.json")
-	write(t, path, `{"PIPELINE":"p","STORE":"`+dir+`","STEPS":[{"STEP":"a"},{"STEP":"b","DEPENDS":["a"]}]}`)
-	p, err := ReadPlan(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Store != dir || p.Sources.Adapter != AdapterTargets || p.Workers != 1 || p.Path(p.Sources.Logger) != filepath.Join(dir, "logger", "pipeline.log") {
-		t.Fatalf("padroes inesperados: %+v", p)
-	}
-	cases := map[string]string{
-		"dependencia": `{"STORE":"/s","STEPS":[{"STEP":"a","DEPENDS":["x"]}]}`,
-		"repetido":    `{"STORE":"/s","STEPS":[{"STEP":"a"},{"STEP":"a"}]}`,
-		"vazio":       `{"STORE":"/s","STEPS":[]}`,
-		"store":       `{"STEPS":[{"STEP":"a"}]}`,
-		"adaptador":   `{"STORE":"/s","SOURCES":{"ADAPTER":"airflow"},"STEPS":[{"STEP":"a"}]}`,
-		"json":        `{`,
-	}
-	for name, text := range cases {
-		t.Run(name, func(t *testing.T) {
-			write(t, path, text)
-			if _, err := ReadPlan(path); err == nil {
-				t.Fatal("esperava erro")
-			}
-		})
-	}
-}
-
 func TestReadTargetsStore(t *testing.T) {
 	store := t.TempDir()
 	write(t, filepath.Join(store, "meta", "progress"), "name|type|parent|branches|progress\na|stem|a|0|dispatched\na|stem|a|0|completed\nb|stem|b|0|errored\n")
@@ -68,7 +39,7 @@ func TestReadTargetsStore(t *testing.T) {
 	}
 	pid, created, err := ReadProcess(store)
 	wantCreated, _ := ParseLogTime("2026-12-15 08:29:03")
-	if err != nil || pid != 4242 || created != wantCreated+755 {
+	if err != nil || pid != 4242 || created != wantCreated.UnixMilli()+755 {
 		t.Fatalf("pid %d criado %d %v", pid, created, err)
 	}
 	now := time.Now().UnixMilli()
@@ -124,92 +95,68 @@ func TestTailIncrementalAndTruncate(t *testing.T) {
 func TestReadLogAndTime(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pipeline.log")
 	write(t, path, `{"LOG_TIME":"2026-12-15 07:00:01.250","OPERATION":"A","BLOCK":"b"}`+"\nnao json\n"+`{"LOG_TIME":"2026-12-15T07:00:02Z"}`+"\n")
-	log := NewLog(path, 100)
+	log := NewLog(path)
 	lines, err := log.Read()
 	if err != nil || len(lines) != 2 {
 		t.Fatalf("%v %v", lines, err)
 	}
-	want := time.Date(2026, 12, 15, 7, 0, 1, 250e6, time.Local).UnixMilli()
-	if lines[0]["_t"] != want {
-		t.Fatalf("instante %v, esperado %d", lines[0]["_t"], want)
+	if at, ok := lines[0].Instant(); !ok || !at.Equal(time.Date(2026, 12, 15, 7, 0, 1, 250e6, time.Local)) {
+		t.Fatalf("instante %v", at)
 	}
-	if lines[1]["_t"] != time.Date(2026, 12, 15, 7, 0, 2, 0, time.UTC).UnixMilli() {
+	if at, ok := lines[1].Instant(); !ok || !at.Equal(time.Date(2026, 12, 15, 7, 0, 2, 0, time.UTC)) {
 		t.Fatal("RFC 3339 nao lido")
 	}
-	// Linha nova: so ela e convertida; arquivo recriado menor recomeca do zero
+	// So a linha nova volta na leitura seguinte
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString(`{"LOG_TIME":"2026-12-15 07:00:03","BLOCK":"c"}` + "\n")
 	f.Close()
-	if lines, _ = log.Read(); len(lines) != 3 || lines[2]["_n"] != 3 {
+	if lines, _ = log.Read(); len(lines) != 1 || lines[0]["BLOCK"] != "c" {
 		t.Fatalf("incremental: %v", lines)
 	}
-	write(t, path, `{"BLOCK":"novo"}`+"\n")
-	if lines, _ = log.Read(); len(lines) != 1 || lines[0]["BLOCK"] != "novo" {
-		t.Fatalf("recriado: %v", lines)
+	if lines, _ = log.Read(); len(lines) != 0 {
+		t.Fatalf("sem gravacao nova: %v", lines)
 	}
 }
 
-func TestTelemetryLatestRunAndPeak(t *testing.T) {
+// Cada amostra vai para o passo da fase gravada pelo autometric; o worker ocioso fica de fora
+func TestTelemetryByPhase(t *testing.T) {
 	dir := t.TempDir()
-	line := func(at, core, rss string) string {
-		return "__AUTOMETRIC__|0.1|1|a_b|0|" + at + "|" + core + "|1|" + rss + "|9|p|__AUTOMETRIC__\n"
+	line := func(pid, at, core, rss, phase string) string {
+		return "__AUTOMETRIC__|0.1|" + pid + "|w|0|" + at + "|" + core + "|1|" + rss + "|9|" + phase + "|__AUTOMETRIC__\n"
 	}
-	write(t, filepath.Join(dir, "a_b_20261215T070000.log"), line("100", "50", "1048576"))
-	write(t, filepath.Join(dir, "a_b_20261215T080000.log"),
-		line("200", "0", "1048576")+line("201", "100", "3145728")+"lixo do R\n"+"__AUTOMETRIC__|0.1|1|a_b|1|202|0|1|0|9|p|__AUTOMETRIC__\n"+line("202", "200", "2097152"))
-	series, err := NewTelemetry(dir).Read(300)
-	if err != nil {
-		t.Fatal(err)
+	write(t, filepath.Join(dir, "worker1.txt"), line("11", "100", "50", "1048576", "extract")+line("11", "101", "0", "1048576", "__DEFAULT__")+"lixo do R\n")
+	write(t, filepath.Join(dir, "worker2.txt"), line("12", "100", "nan", "1", "load")+line("12", "101", "20", "2048", "load")+line("12", "102", "20", "2048", ""))
+	tm := NewTelemetry(dir)
+	samples, err := tm.Read()
+	if err != nil || len(samples) != 2 {
+		t.Fatalf("%+v %v", samples, err)
 	}
-	s, ok := series["a_b"]
-	if !ok || len(s.T) != 3 || s.Start != 200000 || s.Peak != 3 || s.PeakAt != 1 || s.Mean != 100 {
-		t.Fatalf("serie inesperada: %+v", series)
+	byStep := map[string]Sample{}
+	for _, s := range samples {
+		byStep[s.Step] = s
 	}
-	// Amostra "nan" fica de fora: o JSON da tela nao aceita NaN
-	write(t, filepath.Join(dir, "c_20261215T080000.log"), line("300", "nan", "1048576")+line("301", "10", "1048576"))
-	series, err = NewTelemetry(dir).Read(300)
-	if err != nil || len(series["c"].T) != 1 || series["c"].Mean != 10 {
-		t.Fatalf("serie com nan: %+v %v", series["c"], err)
+	if s := byStep["extract"]; s.PID != 11 || s.Time != 100 || s.Core != 50 || s.RSS != 1048576 {
+		t.Fatalf("extract %+v", s)
 	}
-	if got := reduce([]float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, 4); len(got) != 4 || got[0] != 0 || got[3] != 9 {
-		t.Fatalf("reduce %v", got)
+	if s := byStep["load"]; s.PID != 12 || s.Core != 20 {
+		t.Fatalf("load %+v", s)
 	}
-}
-
-func TestReadEvents(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "events.jsonl")
-	write(t, path, `{"STEP":"a","STATE":"dispatched"}`+"\n"+`{"STEP":"a","STATE":"errored","ERROR":"x","SECONDS":3}`+"\n")
-	events := NewEvents(path)
-	states, metas, err := events.Read()
-	if err != nil || states["a"] != "errored" || metas["a"].Error != "x" || metas["a"].Seconds != 3 {
-		t.Fatalf("%v %v %v", states, metas, err)
-	}
-	// Linha quebrada (gravador caiu no meio) nao congela as seguintes
-	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(`{"STEP":"b","STA` + "\n" + `{"STEP":"b","STATE":"completed"}` + "\n")
-	f.Close()
-	if states, _, err = events.Read(); err != nil || states["a"] != "errored" || states["b"] != "completed" {
-		t.Fatalf("depois da linha quebrada: %v %v", states, err)
-	}
-	write(t, path, `{"STEP":"c","STATE":"dispatched"}`+"\n")
-	if states, metas, _ = events.Read(); len(states) != 1 || states["c"] != "dispatched" || len(metas) != 0 {
-		t.Fatalf("arquivo recriado deve recomecar: %v %v", states, metas)
+	if again, _ := tm.Read(); len(again) != 0 {
+		t.Fatalf("amostras repetidas: %+v", again)
 	}
 }
 
-// O log guarda so as ultimas linhas, com a posicao original de cada uma no arquivo
-func TestLogKeepsLastLines(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "pipeline.log")
-	write(t, path, `{"B":0}`+"\n"+`{"B":1}`+"\n"+`{"B":2}`+"\n")
-	log := NewLog(path, 2)
-	if lines, _ := log.Read(); len(lines) != 2 || lines[0]["_n"] != 1 || lines[1]["_n"] != 2 {
-		t.Fatalf("primeira leitura: %v", lines)
-	}
-	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(`{"B":3}` + "\n")
-	f.Close()
-	if lines, _ := log.Read(); len(lines) != 2 || lines[0]["_n"] != 2 || lines[1]["_n"] != 3 {
-		t.Fatalf("depois de crescer: %v", lines)
+// O log do crew traz uma linha por gravacao, com o worker pelo nome do arquivo; arquivo antigo
+// e de outra execucao
+func TestCrewLog(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "antigo.log"), "de ontem\n")
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(dir, "antigo.log"), old, old)
+	write(t, filepath.Join(dir, "voila_test-1.log"), "carregando\npronto\n")
+	lines, err := NewCrewLog(dir, time.Now().Add(-time.Minute)).Read()
+	if err != nil || len(lines) != 2 || lines[0] != (WorkerLine{"voila_test-1", "carregando"}) {
+		t.Fatalf("%+v %v", lines, err)
 	}
 }
 

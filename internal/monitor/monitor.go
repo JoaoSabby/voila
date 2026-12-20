@@ -1,113 +1,114 @@
 package monitor
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
-
-	"github.com/fsnotify/fsnotify"
 
 	"github.com/JoaoSabby/voila/internal/config"
 	"github.com/JoaoSabby/voila/internal/host"
-	"github.com/JoaoSabby/voila/internal/source"
+	"github.com/JoaoSabby/voila/internal/protocol"
 )
 
-// ErrNoObject indica que o passo nao tem retorno legivel em parquet.
-var ErrNoObject = errors.New("retorno indisponível")
-
-// Intervalo da conferencia do plano e tempo sem atividade ate o pipeline ser interrompido.
-const (
-	scanInterval  = 2 * time.Second
-	inactiveAfter = 30 * time.Minute
+// Erros devolvidos às rotas da API.
+var (
+	// ErrNoObject indica que o passo não tem prévia de retorno recebida.
+	ErrNoObject = errors.New("retorno indisponível")
+	// ErrUnknownPlan indica um PLAN_ID que o servidor não conhece (por exemplo, depois de reiniciar).
+	ErrUnknownPlan = errors.New("plano desconhecido")
+	// ErrPlanConflict indica o mesmo PLAN_ID com outro corpo.
+	ErrPlanConflict = errors.New("PLAN_ID já usado por outro plano")
 )
 
-// Monitor acompanha o arquivo de plano e guarda o ultimo estado calculado.
+// SeqGapError recusa um lote que pula um número de sequência; Next é o SEQ esperado.
+type SeqGapError struct {
+	Next int64
+}
+
+// Error descreve o SEQ esperado.
+func (e *SeqGapError) Error() string {
+	return fmt.Sprintf("sequência fora de ordem; o próximo SEQ esperado é %d", e.Next)
+}
+
+// maxPlans limita os planos lembrados para GET /v1/plans/{PLAN_ID}; os mais antigos saem.
+const maxPlans = 500
+
+// Monitor guarda os planos recebidos pela API e o último estado calculado para a página.
 type Monitor struct {
 	cfg     config.Config
 	sampler *host.Sampler
 	history *historyIndex
-	current *active
-	ignored time.Time
 	failed  failures
-	// stale pede nova leitura do historico: na partida, a cada plano novo e a cada retrato
-	stale bool
+	ignored atomic.Int64
 
 	mu      sync.Mutex
+	plans   map[string]*tracked
+	order   []string // PLAN_ID na ordem de chegada
+	current string   // plano em destaque na página
+	stale   bool     // pede nova leitura do histórico: na partida, a cada plano novo e a cada retrato
 	state   State
 	changed chan struct{}
 }
 
-// New prepara o monitor; a leitura comeca em Run.
+// New prepara o monitor; o estado começa a ser calculado em Run.
 func New(cfg config.Config, sampler *host.Sampler) *Monitor {
 	return &Monitor{
 		cfg:     cfg,
 		sampler: sampler,
 		history: newHistoryIndex(cfg.HistoryDir),
 		failed:  failures{},
+		plans:   map[string]*tracked{},
 		stale:   true,
 		state:   State{Voila: Version, History: []HistoryEntry{}},
 		changed: make(chan struct{}),
 	}
 }
 
-// State devolve o ultimo estado calculado.
+// State devolve o último estado calculado.
 func (m *Monitor) State() State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state
 }
 
-// Changes devolve o ultimo estado calculado e um canal que fecha quando ele for trocado.
+// Changes devolve o último estado calculado e um canal que fecha quando ele for trocado.
 func (m *Monitor) Changes() (State, <-chan struct{}) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state, m.changed
 }
 
-// Run atualiza o estado a cada segundo e confere o plano pelo inotify e a cada 2 segundos,
-// ate o contexto acabar.
+// Ignored devolve quantos registros de KIND desconhecido foram ignorados desde a partida.
+func (m *Monitor) Ignored() int64 {
+	return m.ignored.Load()
+}
+
+// Run recalcula o estado a cada segundo até o contexto acabar.
 func (m *Monitor) Run(ctx context.Context) error {
-	var events <-chan fsnotify.Event
-	var errs <-chan error
-	if watcher := m.watch(); watcher != nil {
-		defer watcher.Close()
-		events, errs = watcher.Events, watcher.Errors
-	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	scan := time.NewTicker(scanInterval)
-	defer scan.Stop()
-	safely("plano", m.scan)
-	safely("leitura", func() { m.refresh(time.Now()) })
+	safely("estado", func() { m.refresh(time.Now()) })
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
-			// So o relogio mede: a carga dos nucleos e a diferenca entre duas leituras
-			safely("leitura", func() { m.refresh(time.Now()) })
-		case <-scan.C:
-			safely("plano", m.scan)
-		case e := <-events:
-			if filepath.Base(e.Name) == filepath.Base(m.cfg.PlanFile) {
-				safely("plano", m.scan)
-			}
-		case err := <-errs:
-			slog.Warn("inotify", "erro", err)
+			// Só o relógio mede: a carga dos núcleos é a diferença entre duas leituras
+			safely("estado", func() { m.refresh(time.Now()) })
 		}
 	}
 }
 
-// safely roda uma etapa do ciclo; um panico inesperado vira erro no log e o servico segue
-// no ar com o ultimo estado.
+// safely roda uma etapa do ciclo; um pânico inesperado vira erro no log e o serviço segue no
+// ar com o último estado.
 func safely(step string, run func()) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -117,72 +118,110 @@ func safely(step string, run func()) {
 	run()
 }
 
-// scan troca o pipeline ativo quando o plano muda. Plano apagado ou store destruido largam
-// o pipeline: lido sem o store, ele pareceria em execucao.
-func (m *Monitor) scan() {
-	path := m.cfg.PlanFile
-	info, err := os.Stat(path)
+// PutPlan cria o plano ou aceita o mesmo plano repetido. Um plano novo passa a ser o pipeline
+// em destaque; os anteriores continuam recebendo registros até o fim deles.
+func (m *Monitor) PutPlan(id string, plan protocol.Plan) error {
+	body, err := json.Marshal(plan)
 	if err != nil {
-		m.drop("plano ausente", path)
-		return
+		return fmt.Errorf("plano: %w", err)
 	}
-	mod := info.ModTime()
-	if m.ignored.Equal(mod) || m.current != nil && m.current.planMod.Equal(mod) {
-		return
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t, ok := m.plans[id]; ok {
+		if !bytes.Equal(t.body, body) {
+			return ErrPlanConflict
+		}
+		return nil
 	}
-	plan, err := source.ReadPlan(path)
-	if err != nil {
-		slog.Warn("plano inválido ignorado", "erro", err)
-		m.ignored = mod
-		return
+	m.plans[id] = newTracked(id, plan, body, time.Now())
+	m.order = append(m.order, id)
+	if over := len(m.order) - maxPlans; over > 0 {
+		for _, old := range m.order[:over] {
+			delete(m.plans, old)
+		}
+		m.order = slices.Delete(m.order, 0, over)
 	}
-	if _, err := os.Stat(plan.Store); errors.Is(err, fs.ErrNotExist) {
-		m.drop("store do plano ausente", plan.Store)
-		m.ignored = mod
-		return
+	if old, ok := m.plans[m.current]; ok && old.saved != "" && old.end != "" {
+		old.release()
 	}
-	slog.Info("pipeline ativo", "plano", path, "pipeline", plan.Pipeline, "detalhe", plan.Detail)
-	m.current = newActive(path, mod, plan)
+	m.current = id
 	m.stale = true
+	slog.Info("pipeline ativo", "plano", id, "run", plan.Run, "pipeline", plan.Pipeline)
+	return nil
 }
 
-// drop larga o pipeline ativo, se houver.
-func (m *Monitor) drop(reason, path string) {
-	if m.current != nil {
-		slog.Info(reason, "caminho", path)
-		m.current = nil
+// Apply aplica um lote de registros validados ao plano. Registro com SEQ já aplicado é
+// ignorado; um lote que pula um número é recusado inteiro com *SeqGapError.
+func (m *Monitor) Apply(id string, records []protocol.Record) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.plans[id]
+	if !ok {
+		return ErrUnknownPlan
 	}
+	next := t.lastSeq + 1
+	fresh := slices.DeleteFunc(slices.Clone(records), func(r protocol.Record) bool { return r.Seq < next })
+	for k, r := range fresh {
+		if r.Seq != next+int64(k) {
+			return &SeqGapError{Next: next + int64(k)}
+		}
+	}
+	if len(records) > 0 {
+		// Um lote repetido também prova que o agente está vivo
+		t.lastRecord = time.Now()
+	}
+	for _, r := range fresh {
+		if !t.apply(r) {
+			m.ignored.Add(1)
+		}
+	}
+	return nil
 }
 
-// refresh mede a maquina, le o pipeline ativo e grava o retrato quando ele acaba.
+// PlanStatus devolve a situação de um plano conhecido.
+func (m *Monitor) PlanStatus(id string) (protocol.PlanStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.plans[id]
+	if !ok {
+		return protocol.PlanStatus{}, ErrUnknownPlan
+	}
+	return t.planStatus(time.Now()), nil
+}
+
+// Object devolve a prévia do retorno de um passo do pipeline em destaque.
+func (m *Monitor) Object(step string) (Object, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t, ok := m.plans[m.current]; ok {
+		if obj, ok := t.objects[step]; ok {
+			return obj, nil
+		}
+	}
+	return Object{}, fmt.Errorf("%w: passo %q sem prévia de retorno", ErrNoObject, step)
+}
+
+// refresh mede a máquina, monta o estado de cada plano, grava o retrato dos que acabaram e
+// troca o estado enviado à página.
 func (m *Monitor) refresh(now time.Time) {
 	before := m.State()
 	snap, _ := keep(m.failed, "máquina", before.Host, func() (host.Snapshot, error) {
 		return asJSON(m.sampler.Sample())
 	})
-	var p *Pipeline
-	if a := m.current; a != nil {
-		// Store destruido sem plano novo: larga o pipeline em vez de mostra-lo parado
-		if _, err := os.Stat(a.plan.Store); errors.Is(err, fs.ErrNotExist) {
-			m.drop("store do plano ausente", a.plan.Store)
-			m.ignored = a.planMod
-			a = nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var shown *Pipeline
+	for id, t := range m.plans {
+		isCurrent := id == m.current
+		if t.saved != "" && t.end != "" && !isCurrent {
+			continue
 		}
-		if a != nil {
-			p = a.read(now, inactiveAfter)
-			a.last = p
-			if p != nil && p.Status != StatusRunning && (a.saved != p.Status || a.isPartial && len(a.failed) == 0) {
-				if rel, err := saveSnapshot(m.cfg.HistoryDir, a.runOf(), p); err != nil {
-					slog.Warn("retrato", "erro", err)
-				} else {
-					a.saved, a.isPartial = p.Status, len(a.failed) > 0
-					slog.Info("retrato gravado", "arquivo", rel, "estado", p.Status)
-					if err := pruneRuns(m.cfg.HistoryDir, m.cfg.HistoryRuns); err != nil {
-						slog.Warn("histórico", "erro", err)
-					}
-					m.stale = true
-				}
-			}
+		p := t.pipeline(now)
+		if isCurrent {
+			shown = p
+		}
+		if p.Status != StatusRunning && t.saved != p.Status {
+			m.save(t, p)
 		}
 	}
 	history := before.History
@@ -192,45 +231,25 @@ func (m *Monitor) refresh(now time.Time) {
 		})
 		m.stale = false
 	}
-	failed := maps.Clone(m.failed)
-	if m.current != nil {
-		maps.Copy(failed, m.current.failed)
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.state = State{Voila: Version, Now: now.UnixMilli(), Host: snap, Pipeline: p, History: history, Failures: slices.Sorted(maps.Keys(failed))}
+	m.state = State{Voila: Version, Now: now.UnixMilli(), Host: snap, Pipeline: shown, History: history, Failures: slices.Sorted(maps.Keys(m.failed))}
 	close(m.changed)
 	m.changed = make(chan struct{})
 }
 
-// watch observa a pasta do plano. Sem inotify, a conferencia periodica continua.
-func (m *Monitor) watch() *fsnotify.Watcher {
-	watcher, err := fsnotify.NewWatcher()
+// save grava o retrato de um pipeline que acabou e apaga as execuções antigas do histórico.
+func (m *Monitor) save(t *tracked, p *Pipeline) {
+	rel, err := saveSnapshot(m.cfg.HistoryDir, p)
 	if err != nil {
-		slog.Warn("inotify indisponível; seguindo só com a conferência periódica", "erro", err)
-		return nil
+		slog.Warn("retrato", "erro", err)
+		return
 	}
-	if err := watcher.Add(filepath.Dir(m.cfg.PlanFile)); err != nil {
-		slog.Warn("inotify", "pasta", filepath.Dir(m.cfg.PlanFile), "erro", err)
+	t.saved = p.Status
+	slog.Info("retrato gravado", "arquivo", rel, "estado", p.Status)
+	if err := pruneRuns(m.cfg.HistoryDir, m.cfg.HistoryRuns); err != nil {
+		slog.Warn("histórico", "erro", err)
 	}
-	return watcher
-}
-
-// Object le o retorno em parquet de um passo do pipeline ativo.
-func (m *Monitor) Object(step string, limit int) (source.Object, error) {
-	m.mu.Lock()
-	p := m.state.Pipeline
-	m.mu.Unlock()
-	if p == nil {
-		return source.Object{}, ErrNoObject
+	if t.end != "" && t.id != m.current {
+		t.release()
 	}
-	found := false
-	for _, s := range p.Plan.Steps {
-		found = found || s.Step == step
-	}
-	meta, ok := p.Meta[step]
-	if !found || !ok || meta.Format != "parquet" {
-		return source.Object{}, fmt.Errorf("%w: passo %q sem retorno em parquet", ErrNoObject, step)
-	}
-	return source.ReadObject(filepath.Join(p.Plan.Store, "objects", step), limit)
+	m.stale = true
 }
