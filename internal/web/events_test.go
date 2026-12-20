@@ -43,7 +43,7 @@ func (s *streamRecorder) String() string {
 func TestEventsStream(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		history := t.TempDir()
-		h := NewHandler(monitor.New(config.Config{HistoryDir: history}, nil), history)
+		h := NewHandler(monitor.New(config.Config{HistoryDir: history}, nil), history, "")
 		ctx, cancel := context.WithCancel(t.Context())
 		rec := &streamRecorder{header: http.Header{}}
 		done := make(chan struct{})

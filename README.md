@@ -5,11 +5,12 @@ escrita em Go. Ela acompanha, em uma página web, cada operação de um pipeline
 roda: o que está executando, o que já terminou, o que falhou, o que foi pulado e o que vem a
 seguir, com o consumo de CPU e de memória de cada passo e o log de cada bloco.
 
-O Voilà não depende da linguagem que executa o pipeline. Ele lê arquivos: o store do
-[`targets`](https://docs.ropensci.org/targets/) do R diretamente, ou um contrato neutro em
-JSON Lines que qualquer outra ferramenta pode gravar. Um binário único serve a página, sem R,
-Node ou banco de dados rodando para alimentá-la.
-
+O Voilà não depende da linguagem que executa o pipeline. O painel recebe tudo por uma API HTTP
+com protocolo versionado (v1): o plano do pipeline e os registros do andamento. Para o
+[`targets`](https://docs.ropensci.org/targets/) do R, o comando `voila agent` lê o store, o log
+e a telemetria na máquina do pipeline e envia ao painel, que pode estar em outra máquina.
+Qualquer outra ferramenta usa a API direto. Um binário único serve a página, a API e o agente,
+sem R, Node ou banco de dados rodando para alimentá-los.
 As versões seguem o Versionamento Semântico e saem em
 [Releases](https://github.com/JoaoSabby/voila/releases), com as mudanças no
 [CHANGELOG.md](CHANGELOG.md). Como contribuir está em [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -69,123 +70,162 @@ Sem pipeline em execução, a página mostra a tela de espera e o histórico.
 
 ## Como funciona
 
-1. O serviço sobe uma vez, com o `voila.yaml`, e fica no ar.
-2. O `voila.yaml` diz qual arquivo de plano acompanhar, onde guardar o histórico e o log e
-   em que endereço servir a página.
-3. Sem pipeline em execução, a página mostra a tela de espera e o histórico.
-4. A primeira operação do pipeline grava o plano no arquivo `voila_pipeline_plan_file`, com
-   nome temporário e depois renomeado. O Voilà percebe o plano novo (inotify e conferência a
-   cada 2 segundos) e passa a acompanhar o pipeline do store indicado em `STORE`.
-5. Um pipeline por vez é acompanhado: quando vários rodam em sequência (uma tabela depois da
-   outra, por exemplo), cada plano gravado substitui o anterior na tela. O campo `RUN` agrupa os pipelines
-   de uma mesma execução.
-6. O pipeline termina quando todas as operações chegam a um estado final. Se o processo morre
-   ou fica 30 minutos sem atividade, ele é marcado como interrompido.
-7. Ao terminar, o Voilà grava um retrato em `<voila_historical_dir>/<RUN>/<PIPELINE>_<DETAIL>.json`, fora
-   do store, para que o histórico sobreviva à limpeza do store.
-8. O serviço volta a esperar o próximo plano e só para com `voila stop`.
+```mermaid
+flowchart LR
+  subgraph PM["Máquina do pipeline"]
+    T["tar_make()"] -->|"grava"| S["store, log, telemetria, log do crew"]
+    S -->|"lê"| AG["voila agent"]
+    AG <-->|"fila local"| Q["spool.jsonl"]
+  end
+  subgraph SV["Máquina do painel (pode ser a mesma)"]
+    V["voila serve"] -->|"SSE"| P["Página"]
+  end
+  AG -->|"PUT /v1/plans/{id}<br>POST /v1/plans/{id}/records"| V
+```
 
-O Voilà roda na mesma máquina do pipeline e com o mesmo fuso horário (`TZ`). Ele confere em
-`/proc` se o processo do pipeline está vivo, e um processo de outra máquina parece encerrado.
-O `LOG_TIME` sem fuso é lido na hora local, e um fuso diferente desloca os tempos da tela.
+1. O painel sobe uma vez, com o `voila.yaml`, e fica no ar. Sem pipeline, a página mostra a
+   tela de espera e o histórico.
+2. Antes de cada `tar_make()`, o pacote R [`voilatargets`](https://github.com/JoaoSabby/voilatargets)
+   monta o plano a partir dos targets declarados e sobe `voila agent`. O pipeline não muda.
+3. O agente envia o plano (`PUT /v1/plans/{PLAN_ID}`), lê o store, o log, a telemetria e o log
+   dos workers a cada segundo, grava o que mudou na fila local e envia em lotes
+   (`POST /v1/plans/{PLAN_ID}/records`). A cada 10 s manda um sinal de vida.
+4. Um plano novo vira o pipeline em destaque. Os anteriores continuam recebendo registros até
+   o fim deles, e o campo `RUN` agrupa os pipelines de uma mesma execução.
+5. O pipeline termina quando todas as operações chegam a um estado final ou quando o agente
+   envia o registro de fim. Sem registros por 60 s, ele aparece como interrompido; se os
+   registros voltarem, a marca sai.
+6. Ao terminar, o painel grava um retrato em `<voila_historical_dir>/<RUN>/<PIPELINE>.json`, fora
+   do store. O conjunto `RUN` e `PIPELINE` identifica a execução: repeti-lo substitui o retrato.
+7. O painel volta a esperar o próximo plano e só para com `voila stop`.
+
+O painel não abre nenhum arquivo do pipeline. Se ele cair, o agente guarda os registros na fila
+e reenvia quando ele voltar, e repetir um envio não muda o estado.
 
 ## Instalação
 
-Cada release traz o binário do Linux (x86-64) já compilado, com a versão gravada, e o
-SHA-256 para conferência:
+Cada release traz o binário do Linux já compilado, com a versão gravada, e o SHA-256 para
+conferência. O mesmo binário é o painel e o agente.
+
+| Arquivo | Alvo |
+| :--- | :--- |
+| `voila-<versão>-linux-amd64.tar.gz` | qualquer x86-64 |
+| `voila-<versão>-linux-arm64.tar.gz` | ARM 64 bits |
 
 ```bash
-tar -xzf voila-0.1.0-linux-amd64.tar.gz
+tar -xzf voila-1.2.0-linux-amd64.tar.gz
 ./voila version
 ```
 
-O binário da release exige processador com AVX-512 (Intel Xeon Skylake-SP ou mais novo).
-
-Para compilar, o repositório traz as dependências em `vendor/`, e a compilação não precisa de acesso à
-internet (sem a gravação da versão, `voila version` mostra `dev`):
+Para compilar, o repositório traz as dependências em `vendor/`, e a compilação não precisa de
+acesso à internet (sem a gravação da versão, `voila version` mostra `dev`). Precisa do Go 1.26
+ou mais novo, exigido pela biblioteca de Parquet:
 
 ```bash
 go build -o voila ./cmd/voila
 ```
 
-O resultado é um binário único, com a página, as fontes e os scripts embutidos.
+O resultado é um binário único, com a página, as fontes e os scripts embutidos. Para ganhar
+desempenho numa CPU conhecida, compile com `GOAMD64=v3` (AVX2) ou `GOAMD64=v4` (AVX-512); o
+binário só abre em CPU com aquele nível.
 
 ## Uso
 
 ```bash
-voila start -config voila.yaml   # sobe o servico em segundo plano
-voila status -config voila.yaml  # informa se o servico esta no ar
-voila stop -config voila.yaml    # encerra o servico
+voila start -config voila.yaml   # sobe o painel em segundo plano
+voila status -config voila.yaml  # informa se o painel esta no ar
+voila stop -config voila.yaml    # encerra o painel
 voila serve -config voila.yaml   # roda em primeiro plano (padrao sem comando)
 voila version
 ```
 
 Sem `-config`, o Voilà procura `voila.yaml` na pasta atual. A página fica em
-`http://<host>:<port>`. Para abrir de outra máquina, use um túnel SSH
-(`ssh -L 8765:127.0.0.1:8765 servidor`) em vez de expor a porta.
-A página usa módulos ES com `importmap` e exige navegador atual (Chrome, Edge ou Firefox de 2023
-em diante).
+`http://<host>:<port>`. A página usa módulos ES com `importmap` e exige navegador atual
+(Chrome, Edge ou Firefox de 2023 em diante).
+
+O agente roda na máquina do pipeline. Com o `voilatargets`, ele é iniciado por
+`tar_voila_start()`; à mão, o comando é:
+
+```bash
+voila agent -plan plano.json -store _targets -url http://127.0.0.1:8765 \
+  -log-file logs/pipeline.log -telemetry-dir logs/telemetria -crew-log-dir logs/crew \
+  [-token-file segredo.txt]
+```
+
+Uma fonte omitida fica desligada, e a página mostra o que houver. O agente espera o
+`tar_make()` começar (até 10 minutos), acompanha até o fim e sai sozinho. A fila fica em
+`<store>/voila/spool.jsonl`, com o último registro confirmado em `<store>/voila/spool.ack`.
+Nenhuma falha do agente ou do painel interrompe o pipeline.
 
 ### voila.yaml
 
 ```yaml
-# Arquivo json com o plano de execucao do pipeline
-voila_pipeline_plan_file: /dados/voila/voila_pipeline_plan.json
-
 # Pasta do historico, fora dos stores
 voila_historical_dir: /dados/voila/historical
 
 # Pasta para log do voila
 voila_log_file: /dados/voila/log
 
-# Endereco da pagina (padrao: 127.0.0.1)
+# Endereco da pagina e da API (padrao: 127.0.0.1)
 host: 127.0.0.1
 
-# Porta da pagina (padrao: 8765)
+# Porta da pagina e da API (padrao: 8765)
 port: 8765
 
 # Quantas execucoes (RUN) o historico guarda; 0 guarda todas (padrao: 50)
 voila_history_runs: 50
+
+# Obrigatorios fora do loopback: segredo da API e certificado TLS
+# voila_api_token_file: /dados/voila/segredo.txt
+# voila_tls_cert_file: /dados/voila/cert.pem
+# voila_tls_key_file: /dados/voila/key.pem
 ```
 
-As três primeiras chaves são obrigatórias. Ao gravar um retrato, o Voilà apaga as pastas de
-execução mais antigas do histórico além das `voila_history_runs` gravadas por último. A pasta de log recebe `voila.log` e `voila.pid`. Caminhos relativos são lidos a partir da pasta do
+As duas primeiras chaves são obrigatórias. Ao gravar um retrato, o Voilà apaga as pastas de
+execução mais antigas do histórico além das `voila_history_runs` gravadas por último. A pasta de
+log recebe `voila.log` e `voila.pid`. Caminhos relativos são lidos a partir da pasta do
 `voila.yaml`.
 
-### Plano do pipeline
+Com `host` em loopback (`127.0.0.1`, `::1` ou `localhost`), a API não exige credencial. Fora
+dele, o Voilà só sobe com `voila_api_token_file`, `voila_tls_cert_file` e `voila_tls_key_file`:
+a página e a API passam a responder por HTTPS, e toda rota `/v1/` exige
+`Authorization: Bearer <segredo>`.
 
-O plano descreve o pipeline: identificação, serviços exibidos no cabeçalho, onde ler cada
-fonte e os passos com fase, etapa e dependências. Ele é gravado no arquivo
-`voila_pipeline_plan_file`, e `STORE` diz onde está o store do pipeline.
+### Protocolo de entrada v1
+
+| Rota | Corpo | Sucesso | Uso |
+| :--- | :--- | :--- | :--- |
+| `GET /v1/health` | nenhum | `200` | versão, protocolos aceitos e registros ignorados |
+| `GET /v1/plans/{PLAN_ID}` | nenhum | `200` | situação do plano |
+| `PUT /v1/plans/{PLAN_ID}` | plano (`application/json`) | `200` | cria o plano ou aceita o mesmo plano repetido |
+| `POST /v1/plans/{PLAN_ID}/records` | registros (`application/jsonl`) | `202` | andamento do pipeline |
+
+O `PLAN_ID` é um UUID versão 4 escolhido pelo cliente. O corpo vai até 1 MiB. Todo erro
+responde `{"ERROR": "<mensagem>"}`: `400` formato ou validação, `401` sem credencial, `404`
+plano desconhecido (o painel reiniciou: repita o plano e a fila desde o `SEQ` 1), `409` outro
+plano no mesmo `PLAN_ID` ou sequência fora de ordem (com `NEXT_SEQ`), `413` corpo grande e `415`
+tipo de conteúdo errado.
+
+O plano descreve o pipeline: identificação, serviços exibidos no cabeçalho e os passos com
+fase, etapa e dependências. `RUN` e `PIPELINE` são obrigatórios, os passos não se repetem e
+toda dependência está no plano.
 
 ```json
 {
+  "PLAN_ID": "3f6c1b2e-8d4a-4c7f-9e21-5a0b7d3c9f18",
   "PLAN_VERSION": 1,
   "RUN": "20261215T073451",
   "PROCESS": "VoilaTest",
   "PIPELINE": "vendas",
-  "DETAIL": "2026-12-01",
-  "STORE": "/stores/vendas/20261201",
   "WORKERS": 3,
   "SERVICES": [
-    { "NAME": "Oracle", "VERSION": "19.32 EE", "KIND": "db", "STATE": "ativo" },
-    { "NAME": "DuckDB", "VERSION": "2.0.1", "KIND": "engine", "STATE": "ativo" },
-    { "NAME": "Valkey", "VERSION": "9.2.2", "KIND": "kv", "STATE": "ativo" }
+    { "NAME": "Oracle", "VERSION": "19.32 EE", "KIND": "db", "STATE": "ativo" }
   ],
-  "SOURCES": {
-    "ADAPTER": "targets",
-    "LOGGER": "logger/pipeline.log",
-    "TELEMETRY": "telemetry"
-  },
   "STEPS": [
-    { "STEP": "pipelinePlan", "OPERATION": "WritePipelinePlan",
-      "PHASE": "Verification", "STAGE": "Planning", "DEPENDS": [] },
     { "STEP": "sourceFile", "OPERATION": "CheckSourceFile",
       "PHASE": "Verification", "STAGE": "Checking", "DEPENDS": [] },
-    { "STEP": "sourceHash", "OPERATION": "CheckSourceHash",
-      "PHASE": "Verification", "STAGE": "Checking", "DEPENDS": ["sourceFile"] },
     { "STEP": "rawSales", "OPERATION": "ExtractSales",
-      "PHASE": "Extraction", "STAGE": "Extracting", "DEPENDS": ["sourceFile", "sourceHash"] }
+      "PHASE": "Extraction", "STAGE": "Extracting", "DEPENDS": ["sourceFile"] }
   ]
 }
 ```
@@ -194,45 +234,48 @@ A hierarquia exibida é **Process > Phase > Stage > Operation > Block**: o proce
 pipeline vêm do plano, fase, etapa e operação vêm de cada passo, e os blocos vêm do log.
 `KIND` escolhe o ícone do serviço (`db`, `engine` ou `kv`).
 
-### Fontes lidas
+Os registros vão em [JSON Lines](https://jsonlines.org), um objeto por linha. Todo registro tem
+`SEQ` (começa em 1 e cresce de 1 em 1 dentro do plano), `KIND` e `TIME` (RFC 3339 com fuso).
+O lote é aplicado inteiro ou recusado inteiro, e um `SEQ` já aplicado é ignorado.
 
-| Fonte | Caminho no store | Uso |
+| `KIND` | Campos | Efeito |
 | :--- | :--- | :--- |
-| Progresso (`targets`) | `meta/progress` | estado de cada passo |
-| Metadados (`targets`) | `meta/meta` | tempo, tamanho, formato e erro de cada passo |
-| Processo (`targets`) | `meta/process` | processo vivo ou interrompido |
-| Retorno do nó (`targets`) | `objects/<passo>` | primeiras linhas do retorno em Parquet |
-| Eventos (outras ferramentas) | `SOURCES.EVENTS` (padrão `events.jsonl`) | estado de cada passo |
-| Log | `SOURCES.LOGGER` | blocos, SQL, avisos e erros |
-| Telemetria | `SOURCES.TELEMETRY` | CPU e memória de cada passo, por segundo |
-
-Os eventos e o log usam o formato [JSON Lines](https://jsonlines.org): texto em UTF-8, um
-objeto JSON por linha ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)) e `\n` ao fim de
-cada linha, inclusive da última. JSON formatado em várias linhas ou lista `[...]` não é aceito.
-O plano é um documento JSON comum, não JSON Lines.
-
-Com `"ADAPTER": "events"`, o pipeline grava uma linha por mudança de estado:
+| `step` | `STEP`, `STATE`, `SECONDS`, `BYTES`, `FORMAT`, `WARNINGS`, `ERROR` | estado do passo: `dispatched`, `completed`, `skipped`, `canceled` ou `errored` |
+| `log` | `LINE` | linha do log, um objeto com os campos do log |
+| `telemetry` | `STEP`, `PID`, `CPU`, `RSS` | amostra de CPU (% de um núcleo) e memória (bytes) |
+| `object` | `STEP`, `COLUMNS`, `ROWS`, `NUM_ROWS` | prévia do retorno do nó, até 20 linhas |
+| `worker_log` | `WORKER`, `STREAM`, `MESSAGE` | linha da saída de um worker |
+| `alive` | `PID` | sinal de vida, a cada 10 s |
+| `end` | `STATE` (`finished` ou `interrupted`) | fim do pipeline |
 
 ```json
-{"TIME": "2026-12-15 07:35:05", "STEP": "rawSales", "STATE": "completed", "SECONDS": 2.1, "ERROR": ""}
+{"SEQ": 7, "KIND": "step", "TIME": "2026-12-15T07:35:05-03:00", "STEP": "rawSales", "STATE": "completed", "SECONDS": 2.1}
 ```
 
-`STATE` aceita `dispatched`, `completed`, `skipped`, `canceled` e `errored`; a última linha
-de cada passo vale.
+Um `KIND` desconhecido é ignorado e contado em `IGNORED` no `/v1/health`. Dentro da v1 só
+entram campos opcionais e tipos novos; uma mudança incompatível vai para `/v2/`. Os exemplos de
+referência ficam em [`internal/protocol/testdata/v1`](internal/protocol/testdata/v1).
 
-O log tem uma linha por bloco. Linha que não é um objeto JSON é ignorada, com aviso no log do
-Voilà. Campos comuns: `LOG_TIME`, `LOG_LEVEL`, `PHASE`,
-`STAGE`, `OPERATION` e `BLOCK`. Uma linha com `SQL` aparece na aba SQL (com `ROWS`, quando
-houver); `LOG_LEVEL` igual a `ERROR` aparece na aba de erros, com `ERROR_MESSAGE`; `WARN`
-aparece como aviso.
+O log tem uma linha por bloco. Campos comuns: `LOG_TIME`, `LOG_LEVEL`, `PHASE`, `STAGE`,
+`OPERATION` e `BLOCK`. Uma linha com `SQL` aparece na aba SQL (com `ROWS`, quando houver);
+`LOG_LEVEL` igual a `ERROR` aparece na aba de erros, com `ERROR_MESSAGE`; `WARN` aparece como
+aviso.
 
-```json
-{"LOG_TIME": "2026-12-15 07:35:05", "LOG_LEVEL": "INFO", "PHASE": "Preparation", "STAGE": "Validating", "OPERATION": "ValidateSales", "BLOCK": "Marca as vendas sem cliente", "SQL": "CREATE OR REPLACE TABLE ...", "ROWS": 20000}
-```
+### Fontes lidas pelo agente
 
-A telemetria segue o formato do pacote `autometric` do R: um arquivo por passo em
-`<TELEMETRY>/<passo>_<AAAAMMDDTHHMMSS>.log`. Sem telemetria, os gráficos ficam vazios e o
-restante funciona.
+| Fonte | Caminho | Uso |
+| :--- | :--- | :--- |
+| Progresso (`targets`) | `<store>/meta/progress` | estado de cada passo |
+| Metadados (`targets`) | `<store>/meta/meta` | tempo, tamanho, formato e erro de cada passo |
+| Processo (`targets`) | `<store>/meta/process` | início e fim do `tar_make()` |
+| Retorno do nó (`targets`) | `<store>/objects/<passo>` | primeiras linhas do retorno em Parquet |
+| Log | `-log-file` | blocos, SQL, avisos e erros, em JSON Lines |
+| Telemetria | `-telemetry-dir` | arquivos do `autometric` gravados pelo `crew_options_metrics()` |
+| Log dos workers | `-crew-log-dir` | saída de cada worker do `crew_options_local()` |
+
+Cada amostra do `autometric` traz, no campo de fase, o nome do target que o worker está
+rodando: o agente usa esse campo para ligar a CPU e a memória ao passo certo. Amostra sem fase
+é o worker ocioso. Linha do log que não é um objeto JSON é ignorada, com aviso no log do agente.
 
 ### Atalhos da página
 
@@ -240,7 +283,7 @@ restante funciona.
 | :--- | :--- |
 | `?detalhe=<operação>` | abre o detalhe da operação |
 | `?foco=<operação>` | destaca a operação e suas dependências |
-| `?aba=blk\|sql\|err` | abre o log na aba indicada |
+| `?aba=blk\|sql\|err\|w:<worker>` | abre o log na aba indicada (`w:` é a saída de um worker) |
 | `?abrir=<operação>` | abre a última linha do log da operação |
 | `?var=claro,compacto,trilha` | variações de tema e de densidade |
 
@@ -248,7 +291,8 @@ restante funciona.
 
 A pasta [`examples/targets/`](examples/targets) traz um pipeline `targets` feito só para testar o Voilà. Ele segue a
 hierarquia Process > Phase > Stage > Operation > Block, com cinco fases, e roda quatro
-cenários em sequência:
+cenários em sequência, cada um ligado ao painel por `tar_voila_config_set()` e
+`tar_voila_start()`:
 
 | Pipeline | Cenário |
 | :--- | :--- |
@@ -260,11 +304,13 @@ cenários em sequência:
 Cada operação espera 2 segundos e registra blocos, SQL, avisos e erros no log. O plano
 declara Oracle, DuckDB e Valkey para o cabeçalho, mas nenhum deles é instalado ou usado.
 
-A imagem usa Oracle Linux 10 e o R 4.6.2:
+A imagem usa Oracle Linux 10 e o R 4.6.2, e instala o `voilatargets` com o código Go deste
+repositório. O contêiner usa a rede do host, porque o painel fica em loopback, sem segredo
+nem TLS:
 
 ```bash
 docker build -f examples/targets/Dockerfile -t voila-teste .
-docker run --rm -p 8765:8765 voila-teste
+docker run --rm --network host voila-teste
 ```
 
 Abra `http://127.0.0.1:8765` e acompanhe os quatro pipelines. Ao fim, o histórico fica

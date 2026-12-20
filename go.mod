@@ -3,7 +3,6 @@ module github.com/JoaoSabby/voila
 go 1.26.0
 
 require (
-	github.com/fsnotify/fsnotify v1.10.1
 	github.com/parquet-go/parquet-go v0.34.0
 	gopkg.in/yaml.v3 v3.0.1
 )

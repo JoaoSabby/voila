@@ -27,6 +27,7 @@ func keep[T any](failed failures, name string, last T, read func() (T, error)) (
 	return last, false
 }
 
+// guard roda read e transforma um pânico em erro.
 func guard[T any](read func() (T, error)) (value T, err error) {
 	defer func() {
 		if r := recover(); r != nil {

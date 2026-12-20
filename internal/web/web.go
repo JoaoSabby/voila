@@ -1,4 +1,4 @@
-// Package web serve a tela do Voilà e a API que ela consulta.
+// Package web serve a página do Voilà, as rotas que ela consulta e a API de entrada v1.
 package web
 
 import (
@@ -18,14 +18,12 @@ import (
 //go:embed assets
 var assets embed.FS
 
-// objectRows e quantas linhas do retorno de um no a tela mostra.
-const objectRows = 20
-
 // heartbeat e o intervalo do comentario de vida no SSE, para o proxy nao fechar a conexao.
 const heartbeat = 15 * time.Second
 
-// NewHandler monta as rotas: a tela, /api/state, /api/events, /api/object e /api/history.
-func NewHandler(m *monitor.Monitor, historyDir string) http.Handler {
+// NewHandler monta as rotas da página (a tela, /api/state, /api/events, /api/object e
+// /api/history) e as do protocolo de entrada (/v1/). Com token, as rotas /v1/ exigem o segredo.
+func NewHandler(m *monitor.Monitor, historyDir, token string) http.Handler {
 	static, _ := fs.Sub(assets, "assets")
 	history := os.DirFS(historyDir)
 	mux := http.NewServeMux()
@@ -37,7 +35,7 @@ func NewHandler(m *monitor.Monitor, historyDir string) http.Handler {
 		streamState(w, r, m)
 	})
 	mux.HandleFunc("GET /api/object", func(w http.ResponseWriter, r *http.Request) {
-		obj, err := m.Object(r.URL.Query().Get("step"), objectRows)
+		obj, err := m.Object(r.URL.Query().Get("step"))
 		if errors.Is(err, monitor.ErrNoObject) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
@@ -63,9 +61,11 @@ func NewHandler(m *monitor.Monitor, historyDir string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(text)
 	})
+	handleAPI(mux, m, token)
 	return mux
 }
 
+// writeJSON responde v em JSON, sem cache.
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

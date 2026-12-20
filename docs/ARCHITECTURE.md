@@ -20,18 +20,19 @@ alternativas e histórico fica em `docs/design/`; aqui fica só a regra em vigor
 
 ```mermaid
 flowchart LR
-  plano["Plano JSON"] --> source
-  store["Store do targets ou events.jsonl"] --> source
-  logs["Log e telemetria"] --> source
-  source["internal/source"] --> monitor["internal/monitor"]
+  store["Store do targets, log, telemetria e log do crew"] --> source["internal/source"]
+  source --> agent["internal/agent (voila agent)"]
+  agent -->|"protocolo v1 (internal/protocol)"| web
+  outra["Outra ferramenta"] -->|"protocolo v1"| web
+  web["internal/web"] --> monitor["internal/monitor"]
   host["internal/host"] --> monitor
   monitor --> historico["Histórico em JSON"]
-  monitor --> web["internal/web"]
-  web -->|"JSON em /api/events (SSE)"| pagina["app.js"]
+  monitor -->|"JSON em /api/events (SSE)"| pagina["app.js"]
 ```
 
-O caminho é único: **Go → JSON → JavaScript**. O servidor não monta HTML da tela. O mesmo JSON
-alimenta a página, o histórico e os testes.
+A entrada é única: o protocolo v1. O servidor não abre nenhum arquivo do pipeline; quem lê é o
+agente, na máquina do pipeline. A saída também é única: **Go → JSON → JavaScript**. O servidor
+não monta HTML da tela. O mesmo JSON alimenta a página, o histórico e os testes.
 
 | Pasta | Responsabilidade |
 | :--- | :--- |
@@ -39,27 +40,32 @@ alimenta a página, o histórico e os testes.
 | `internal/config` | Leitura e validação do `voila.yaml` |
 | `internal/daemon` | Serviço permanente: `start`, `stop` e `status` |
 | `internal/host` | Carga dos núcleos e memória da máquina |
-| `internal/source` | Leitura do plano, do store, do log e da telemetria |
-| `internal/monitor` | Estado do pipeline e histórico |
-| `internal/web` | Rotas HTTP e página embutida |
+| `internal/protocol` | Tipos, validação e exemplos de referência do protocolo v1 |
+| `internal/source` | Leitura do store, do log, da telemetria e do log do crew (só o agente usa) |
+| `internal/agent` | `voila agent`: fila local, envio, reenvio e sinal de vida |
+| `internal/monitor` | Estado dos pipelines montado pelos registros, e histórico |
+| `internal/web` | Página embutida, rotas da página e rotas `/v1/` |
 
 ## 3. JSON
 
 | Uso | Formato | Referência |
 | :--- | :--- | :--- |
-| Plano, API e histórico | JSON em UTF-8 | [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) |
-| Log e eventos | JSON Lines: um objeto por linha | [jsonlines.org](https://jsonlines.org) |
+| Plano, respostas da API e histórico | JSON em UTF-8 | [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) |
+| Log, lote de registros e fila do agente | JSON Lines: um objeto por linha | [jsonlines.org](https://jsonlines.org) |
 
 - O RFC 8259 é norma da internet. O JSON Lines é convenção da comunidade; cada linha dele segue
   o RFC 8259.
 - Em JSON Lines, cada linha termina em `\n`, inclusive a última: sem ele, o Voilà entende que
-  a linha ainda está sendo gravada. `TestJSONLinesInput` fixa o que é aceito e ignorado.
+  a linha ainda está sendo gravada.
 - Outros formatos (JSON5, JSONC, BSON) não são usados.
 - Lista vazia deve sair como `[]`. Onde o Go ainda pode enviar `null`, o tipo na página diz
   isso (`LogLine[] | null`).
 - O `app.js` descreve o JSON em JSDoc. `TestPageTypesMatchState` garante que ele tem os mesmos
   campos das structs do Go.
-- Mudança incompatível no plano sobe o `PLAN_VERSION`.
+- O protocolo de entrada só cresce dentro da v1 (campo opcional, `KIND` novo). Mudança
+  incompatível vai para `/v2/` e `PLAN_VERSION` 2, e a `/v1/` continua aceita por pelo menos
+  uma versão menor. Os exemplos de `internal/protocol/testdata/v1/` valem para o servidor, o
+  agente e o pacote `voilatargets`.
 
 ## 4. Página
 
@@ -93,15 +99,16 @@ recuperar sozinho.
 
 | Falha | Comportamento |
 | :--- | :--- |
-| Plano ausente | Mostra a tela de espera e volta quando o plano aparecer |
-| Plano inválido | Registra no log e mantém o pipeline atual |
-| Store apagado | Larga o pipeline em vez de mostrá-lo parado |
-| Fonte com erro de leitura | Só ela fica com o último valor; as outras seguem. Vai para o log e para o aviso do estado na tela |
-| Fonte em falha quando o pipeline acaba | Grava o retrato com o que há e o refaz quando a fonte volta |
-| Linha do log que não é um objeto JSON | Ignora a linha e avisa uma vez no log do Voilà |
-| Linha de evento fora do formato | Ignora a linha, segue com as seguintes e avisa uma vez no log do Voilà, com o arquivo e a linha |
-| Parquet corrompido | Devolve erro no detalhe; o serviço segue |
-| inotify indisponível | Segue com a conferência a cada 2 segundos |
+| Sem plano | Mostra a tela de espera e troca quando o plano chegar |
+| Plano ou lote inválido | Recusa com `400` e a linha que falhou; o estado não muda |
+| Plano ou lote repetido | Não muda o estado |
+| Lote que pula um `SEQ` | Recusa com `409` e o próximo `SEQ` esperado; o agente reenvia dali |
+| Servidor reiniciado | O agente recebe `404`, repete o plano e reenvia a fila desde o `SEQ` 1 |
+| Servidor fora do ar | O agente guarda na fila e tenta de novo, com espera crescente até 30 s |
+| Agente, rede ou máquina do pipeline caídos | Sem registros por 60 s, o pipeline aparece interrompido; volta quando os registros voltam |
+| Fonte com erro de leitura no agente | Só ela fica para a próxima leitura; as outras seguem. Avisa uma vez no log do agente |
+| Linha do log que não é um objeto JSON | O agente ignora a linha e avisa uma vez |
+| Parquet corrompido | O agente não envia a prévia; o resto segue |
 | Pânico em uma etapa do ciclo | Registra no log e segue no próximo ciclo |
 | Servidor sem resposta | A página mostra "SEM CONEXÃO" e volta sozinha |
 
@@ -114,8 +121,9 @@ recuperar sozinho.
 Regras para que um recurso novo não afete os outros. O Go já segue todas; a página
 passa a seguir as regras 1 e 2 com os componentes da 1.0.0.
 
-1. **Falha fica onde nasceu.** No Go, cada fonte é lida em separado: erro em uma mantém o último
-   valor dela e não impede as outras (`keep`, em `internal/monitor/keep.go`). Na página, cada
+1. **Falha fica onde nasceu.** No Go, cada fonte é lida em separado: no agente, erro em uma não
+   impede as outras; no servidor, a medida da máquina e o histórico mantêm o último valor
+   (`keep`, em `internal/monitor/keep.go`). Na página, cada
    painel é um componente com limite de erro próprio: se falhar, só ele mostra o aviso.
 2. **Painel não depende de painel.** Cada um lê só o estado de que precisa.
 3. **JSON só cresce.** Campo novo é opcional; campo existente não muda de nome, tipo, unidade ou
@@ -135,7 +143,6 @@ arquivo.
 | :--- | :--- | :--- |
 | parquet-go | `internal/source/object.go` | Isolada |
 | yaml | `internal/config/config.go` | Isolada |
-| fsnotify | `internal/monitor/monitor.go` | Em um só arquivo, mas misturada ao ciclo do monitor |
 | highlight.js | `syntax.js` | Isolada |
 | htm | `html.js` | Isolada |
 

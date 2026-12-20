@@ -17,7 +17,6 @@ type HistoryEntry struct {
 	Run      string  `json:"run"`
 	Process  string  `json:"process"`
 	Pipeline string  `json:"pipeline"`
-	Detail   string  `json:"detail"`
 	Status   string  `json:"status"`
 	Started  int64   `json:"started"`
 	Elapsed  float64 `json:"elapsed"`
@@ -26,18 +25,10 @@ type HistoryEntry struct {
 // maxHistory limita a lista de processados enviada a tela.
 const maxHistory = 200
 
-// runOf identifica a execucao: RUN do plano ou o instante do plano.
-func (a *active) runOf() string {
-	if a.plan.Run != "" {
-		return safeName(a.plan.Run)
-	}
-	return a.planMod.Format("20060102T150405")
-}
-
-// saveSnapshot grava o retrato em <historico>/<RUN>/<PIPELINE>_<DETAIL>.json,
-// fora do store, porque o tar_destroy de um reprocesso apagaria o store.
-func saveSnapshot(dir, run string, p *Pipeline) (string, error) {
-	rel := filepath.Join(run, safeName(p.Plan.Pipeline+"_"+p.Plan.Detail)+".json")
+// saveSnapshot grava o retrato em <histórico>/<RUN>/<PIPELINE>.json: o conjunto RUN e PIPELINE
+// identifica a execução, e repeti-lo substitui o retrato anterior.
+func saveSnapshot(dir string, p *Pipeline) (string, error) {
+	rel := filepath.Join(safeName(p.Plan.Run), safeName(p.Plan.Pipeline)+".json")
 	path := filepath.Join(dir, rel)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Errorf("gravando retrato: %w", err)
@@ -73,6 +64,7 @@ type historyIndex struct {
 	mods    map[string]time.Time
 }
 
+// newHistoryIndex cria o índice da pasta do histórico.
 func newHistoryIndex(dir string) *historyIndex {
 	return &historyIndex{dir: dir, entries: map[string]HistoryEntry{}, mods: map[string]time.Time{}}
 }
@@ -99,7 +91,7 @@ func (h *historyIndex) list() []HistoryEntry {
 		h.mods[path] = info.ModTime()
 		h.entries[path] = HistoryEntry{
 			File: filepath.ToSlash(rel), Run: filepath.Base(filepath.Dir(path)),
-			Process: p.Plan.Process, Pipeline: p.Plan.Pipeline, Detail: p.Plan.Detail,
+			Process: p.Plan.Process, Pipeline: p.Plan.Pipeline,
 			Status: p.Status, Started: p.Started, Elapsed: p.Elapsed,
 		}
 	}

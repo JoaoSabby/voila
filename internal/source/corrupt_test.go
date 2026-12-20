@@ -22,7 +22,7 @@ func TestReadersSurviveCorruptFiles(t *testing.T) {
 	}
 	dir := t.TempDir()
 	for _, s := range samples {
-		for _, f := range []string{"meta/progress", "meta/meta", "meta/process", "logger/monitor_plan.json", "logger/pipeline.log", "events.jsonl", "telemetry/a_20261215T080000.log", "objects/a"} {
+		for _, f := range []string{"meta/progress", "meta/meta", "meta/process", "logger/pipeline.log", "telemetry/a_20261215T080000.log", "objects/a"} {
 			p := filepath.Join(dir, f)
 			os.MkdirAll(filepath.Dir(p), 0o755)
 			os.WriteFile(p, []byte(s), 0o644)
@@ -30,10 +30,9 @@ func TestReadersSurviveCorruptFiles(t *testing.T) {
 		ReadProgress(dir)
 		ReadMeta(dir)
 		ReadProcess(dir)
-		ReadPlan(filepath.Join(dir, "logger/monitor_plan.json"))
-		NewLog(filepath.Join(dir, "logger/pipeline.log"), 100).Read()
-		NewEvents(filepath.Join(dir, "events.jsonl")).Read()
-		NewTelemetry(filepath.Join(dir, "telemetry")).Read(300)
+		NewLog(filepath.Join(dir, "logger/pipeline.log")).Read()
+		NewTelemetry(filepath.Join(dir, "telemetry")).Read()
+		NewCrewLog(filepath.Join(dir, "telemetry"), time.Time{}).Read()
 		ReadObject(filepath.Join(dir, "objects/a"), 20)
 		processStart(s)
 		ParseLogTime(s)

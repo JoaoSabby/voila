@@ -13,7 +13,9 @@ options(
 # Instalacao
 install.packages(c(
   "arrow", "autometric", "cli", "crew", "dplyr", "jsonlite", "logger", "lubridate", "pacman",
-  "purrr", "stringr", "tarchetypes", "targets", "tibble", "tidyr", "withr"
+  "purrr", "stringr", "tarchetypes", "targets", "tibble", "tidyr", "withr",
+  # Dependencias do voilatargets, instalado depois com o codigo Go deste repositorio
+  "callr", "curl", "processx", "rlang", "S7", "uuid"
 ))
 
 # Confere que todos carregam

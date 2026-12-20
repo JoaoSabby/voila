@@ -1,0 +1,13 @@
+{
+  "PLAN_ID": "3f6c1b2e-8d4a-4c7f-9e21-5a0b7d3c9f18",
+  "PLAN_VERSION": 1,
+  "RUN": "20261220T080000",
+  "PROCESS": "Ingestao",
+  "PIPELINE": "vendas",
+  "WORKERS": 2,
+  "SERVICES": [{"NAME": "Oracle", "VERSION": "19", "KIND": "db", "STATE": "ativo"}],
+  "STEPS": [
+    {"STEP": "extract", "OPERATION": "ExtractSales", "PHASE": "Extracao", "STAGE": "Leitura", "DEPENDS": []},
+    {"STEP": "load", "OPERATION": "LoadSales", "PHASE": "Carga", "STAGE": "", "DEPENDS": ["extract"]}
+  ]
+}

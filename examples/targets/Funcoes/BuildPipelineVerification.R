@@ -3,11 +3,6 @@ BuildPipelineVerification <- function(){
   ## Monta os targets da fase Verification
   pipelineVerification <- tar_plan(
 
-    ## Planning: plano lido pelo monitor
-
-    # Grava o plano do pipeline para o Voila
-    pipelinePlan = WritePipelinePlan(),
-
     ## Checking: arquivo de origem conferido antes de qualquer processamento
 
     # Gera o arquivo de origem sintetico e devolve sua descricao

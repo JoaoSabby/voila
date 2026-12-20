@@ -1,19 +1,18 @@
-// Package monitor acompanha o pipeline ativo: acha o plano mais recente, le as fontes,
-// calcula o estado para a tela e grava o retrato no historico quando o pipeline acaba.
+// Package monitor guarda o estado dos pipelines montado a partir dos registros recebidos pela
+// API, calcula o que a página mostra e grava o retrato no histórico quando um pipeline acaba.
 package monitor
 
 import (
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/JoaoSabby/voila/internal/host"
+	"github.com/JoaoSabby/voila/internal/protocol"
 	"github.com/JoaoSabby/voila/internal/source"
 )
 
-// Version e a versao do Voilà enviada a tela. O comando voila a preenche com main.version.
+// Version é a versão do Voilà enviada à página. O comando voila a preenche com main.version.
 var Version = "dev"
 
 // Estados do pipeline.
@@ -24,202 +23,276 @@ const (
 	StatusInterrupted = "interrupted"
 )
 
-// maxLogLines limita o log guardado na memoria e enviado a tela.
-// atalho: so as ultimas linhas ficam na memoria e vao para a tela; paginar o log lendo o arquivo se a tela precisar de mais.
+// maxLogLines limita as linhas do log e de cada worker guardadas na memória e enviadas à página.
+// shortcut: só as últimas linhas ficam na memória; paginar o log se a página precisar de mais.
 const maxLogLines = 2000
 
-// telemetryPoints limita as amostras de cada passo enviadas a tela (pico e media usam todas).
+// telemetryPoints limita as amostras de cada passo enviadas à página (pico e média usam todas).
 const telemetryPoints = 300
 
-// State e o que a tela recebe a cada segundo.
+// State é o que a página recebe a cada segundo.
 type State struct {
 	Voila    string         `json:"voila"`
 	Now      int64          `json:"now"`
 	Host     host.Snapshot  `json:"host"`
 	Pipeline *Pipeline      `json:"pipeline"`
 	History  []HistoryEntry `json:"history"`
-	Failures []string       `json:"failures,omitempty"` // fontes com falha, mostradas com o ultimo valor
+	Failures []string       `json:"failures,omitempty"` // fontes com falha, mostradas com o último valor
 }
 
-// Pipeline e o estado de um pipeline; e tambem o conteudo do retrato no historico.
+// Pipeline é o estado de um pipeline; é também o conteúdo do retrato no histórico.
 type Pipeline struct {
-	Status    string                   `json:"status"`
-	Started   int64                    `json:"started"`
-	Ended     int64                    `json:"ended,omitempty"`
-	Elapsed   float64                  `json:"elapsed"`
-	PlanPath  string                   `json:"planPath"`
-	LogFile   string                   `json:"logFile"`
-	Plan      source.Plan              `json:"plan"`
-	Steps     map[string]string        `json:"steps"`
-	Meta      map[string]source.Meta   `json:"meta"`
-	Log       []source.LogLine         `json:"log"`
-	Telemetry map[string]source.Series `json:"telemetry"`
+	Status    string                  `json:"status"`
+	Started   int64                   `json:"started"`
+	Ended     int64                   `json:"ended,omitempty"`
+	Elapsed   float64                 `json:"elapsed"`
+	PlanID    string                  `json:"planId"`
+	Plan      protocol.Plan           `json:"plan"`
+	Steps     map[string]string       `json:"steps"`
+	Meta      map[string]Meta         `json:"meta"`
+	Log       []source.LogLine        `json:"log"`
+	Telemetry map[string]Series       `json:"telemetry"`
+	WorkerLog map[string][]WorkerLine `json:"workerLog"`
 }
 
-// active guarda os leitores incrementais do pipeline em acompanhamento.
-type active struct {
-	planPath  string
-	planMod   time.Time
-	plan      source.Plan
-	log       *source.Log
-	events    *source.Events
-	telemetry *source.Telemetry
-	process   process
-	failed    failures
-	saved     string
-	isPartial bool // retrato gravado com alguma fonte em falha; refeito quando ela volta
-	last      *Pipeline
+// Meta é o resultado de um passo que já terminou.
+type Meta struct {
+	Seconds  float64 `json:"seconds"`
+	Bytes    float64 `json:"bytes"`
+	Format   string  `json:"format"`
+	Time     string  `json:"time"`
+	Warnings string  `json:"warnings,omitempty"`
+	Error    string  `json:"error,omitempty"`
 }
 
-// process identifica o processo do targets; created em milissegundos, zero quando nao ha.
-type process struct {
-	pid     int
-	created int64
+// Series é a telemetria de um passo: t em segundos desde start, core em %, rss e peak em MB.
+type Series struct {
+	Start  int64     `json:"start"`
+	T      []float64 `json:"t"`
+	Core   []float64 `json:"core"`
+	RSS    []float64 `json:"rss"`
+	Peak   float64   `json:"peak"`
+	PeakAt float64   `json:"peakAt"`
+	Mean   float64   `json:"mean"`
 }
 
-func newActive(path string, mod time.Time, plan source.Plan) *active {
-	return &active{
-		planPath:  path,
-		planMod:   mod,
-		plan:      plan,
-		log:       source.NewLog(plan.Path(plan.Sources.Logger), maxLogLines),
-		events:    source.NewEvents(plan.Path(plan.Sources.Events)),
-		telemetry: source.NewTelemetry(plan.Path(plan.Sources.Telemetry)),
-		failed:    failures{},
+// WorkerLine é uma linha da saída de um worker do crew; t em milissegundos.
+type WorkerLine struct {
+	T       int64  `json:"t"`
+	Stream  string `json:"stream"`
+	Message string `json:"message"`
+}
+
+// Object é a prévia do retorno de um nó: colunas, total de linhas e as primeiras linhas.
+type Object struct {
+	Columns []string   `json:"columns"`
+	Rows    [][]string `json:"rows"`
+	NumRows int64      `json:"numRows"`
+}
+
+// sample é uma amostra de telemetria; at em milissegundos, rss em MB.
+type sample struct {
+	at   int64
+	core float64
+	rss  float64
+}
+
+// tracked é um pipeline recebido pela API e o que os registros dele contaram até agora.
+type tracked struct {
+	id         string
+	plan       protocol.Plan
+	body       []byte // plano canônico, para reconhecer o mesmo PUT repetido
+	received   time.Time
+	lastSeq    int64
+	lastRecord time.Time // chegada do último registro, que mede o silêncio
+	first      int64     // primeiro instante do pipeline em milissegundos; zero quando não há
+	last       int64     // último instante informado em milissegundos
+	end        string
+	steps      map[string]string
+	meta       map[string]Meta
+	log        []source.LogLine
+	logCount   int
+	samples    map[string][]sample
+	objects    map[string]Object
+	workers    map[string][]WorkerLine
+	saved      string // estado do último retrato gravado
+}
+
+// newTracked começa o acompanhamento de um plano recebido em now.
+func newTracked(id string, plan protocol.Plan, body []byte, now time.Time) *tracked {
+	return &tracked{
+		id: id, plan: plan, body: body, received: now, lastRecord: now,
+		steps: map[string]string{}, meta: map[string]Meta{}, samples: map[string][]sample{},
+		objects: map[string]Object{}, workers: map[string][]WorkerLine{},
 	}
 }
 
-// read le cada fonte em separado e monta o estado: a que falha fica com o ultimo valor lido.
-// Devolve nil enquanto os estados dos passos nunca foram lidos.
-func (a *active) read(now time.Time, inactive time.Duration) *Pipeline {
-	before := a.last
-	if before == nil {
-		before = &Pipeline{Status: StatusRunning}
+// apply aplica um registro já validado; devolve falso quando o KIND é desconhecido.
+func (t *tracked) apply(r protocol.Record) bool {
+	at, _ := r.Instant()
+	ms := at.UnixMilli()
+	t.lastSeq = r.Seq
+	t.last = max(t.last, ms)
+	// O sinal de vida antes do tar_make (PID zero) não marca o início do pipeline
+	if r.Kind != protocol.KindAlive || r.PID > 0 {
+		if t.first == 0 || ms < t.first {
+			t.first = ms
+		}
 	}
-	p := &Pipeline{Plan: a.plan, PlanPath: a.planPath, LogFile: a.log.Path()}
-	isCurrent := false
-	if a.plan.Sources.Adapter == source.AdapterEvents {
-		// Estados e metadados vem do mesmo arquivo
-		p.Meta = before.Meta
-		p.Steps, isCurrent = keep(a.failed, "eventos", before.Steps, func() (map[string]string, error) {
-			steps, meta, err := a.events.Read()
-			if err == nil {
-				p.Meta = meta
-			}
-			return steps, err
-		})
-	} else {
-		a.process, _ = keep(a.failed, "processo", a.process, func() (process, error) {
-			pid, created, err := source.ReadProcess(a.plan.Store)
-			return process{pid, created}, err
-		})
-		p.Steps, isCurrent = keep(a.failed, "progresso", before.Steps, func() (map[string]string, error) {
-			return source.ReadProgress(a.plan.Store)
-		})
-		p.Meta, _ = keep(a.failed, "metadados", before.Meta, func() (map[string]source.Meta, error) {
-			return asJSON(source.ReadMeta(a.plan.Store))
-		})
+	switch r.Kind {
+	case protocol.KindStep:
+		t.steps[r.Step] = r.State
+		if r.State != protocol.StepDispatched {
+			t.meta[r.Step] = Meta{Seconds: r.Seconds, Bytes: r.Bytes, Format: r.Format, Time: r.Time, Warnings: r.Warnings, Error: r.Error}
+		}
+	case protocol.KindLog:
+		line := r.Line
+		line["_t"], line["_n"] = ms, t.logCount
+		t.logCount++
+		t.log = appendLast(t.log, line, maxLogLines)
+	case protocol.KindTelemetry:
+		t.samples[r.Step] = append(t.samples[r.Step], sample{ms, r.CPU, r.RSS / 1048576})
+	case protocol.KindObject:
+		// Listas vazias em vez de nil: no JSON saem como [], que a página percorre sem erro
+		obj := Object{Columns: r.Columns, Rows: r.Rows, NumRows: r.NumRows}
+		if obj.Columns == nil {
+			obj.Columns = []string{}
+		}
+		if obj.Rows == nil {
+			obj.Rows = [][]string{}
+		}
+		t.objects[r.Step] = obj
+	case protocol.KindWorkerLog:
+		t.workers[r.Worker] = appendLast(t.workers[r.Worker], WorkerLine{ms, r.Stream, r.Message}, maxLogLines)
+	case protocol.KindEnd:
+		t.end = r.State
+	case protocol.KindAlive:
+	default:
+		return false
 	}
-	if p.Steps == nil {
-		return nil
-	}
-	// Reexecucao no mesmo store: log e telemetria de rodadas anteriores ficam de fora.
-	// O LOG_TIME tem so segundos, por isso o corte e no segundo do inicio do processo.
-	created := a.process.created
-	since := created / 1000 * 1000
-	p.Log, _ = keep(a.failed, "log", before.Log, func() ([]source.LogLine, error) {
-		lines, err := a.log.Read()
-		return slices.DeleteFunc(lines, func(l source.LogLine) bool {
-			t, ok := l["_t"].(int64)
-			return ok && t < since
-		}), err
-	})
-	p.Telemetry, _ = keep(a.failed, "telemetria", before.Telemetry, func() (map[string]source.Series, error) {
-		series, err := asJSON(a.telemetry.Read(telemetryPoints))
-		maps.DeleteFunc(series, func(_ string, s source.Series) bool { return s.Start < since })
-		return series, err
-	})
-	last := a.lastActivity()
-	p.Status = before.Status
-	if isCurrent {
-		// Com estados antigos, um processo ja encerrado pareceria interrompido
-		p.Status = status(a.plan, p.Steps, a.process.pid, created, now.Sub(last) > inactive)
-	}
-	p.Started = a.started(p, created)
-	end := now
-	if p.Status != StatusRunning {
-		end = last
-		p.Ended = last.UnixMilli()
-	}
-	p.Elapsed = max(0, float64(end.UnixMilli()-p.Started)/1000)
-	return p
+	return true
 }
 
-// status decide o estado do pipeline pelos estados dos passos.
-func status(plan source.Plan, steps map[string]string, pid int, created int64, isQuiet bool) string {
+// appendLast acrescenta v e guarda só os últimos keep valores.
+func appendLast[T any](list []T, v T, keep int) []T {
+	list = append(list, v)
+	if over := len(list) - keep; over > 0 {
+		list = slices.Delete(list, 0, over)
+	}
+	return list
+}
+
+// status decide o estado do pipeline pelos estados dos passos, pelo registro de fim e pelo
+// silêncio além do limite do protocolo.
+func (t *tracked) status(now time.Time) string {
 	final, running, errored := 0, false, false
-	for _, s := range plan.Steps {
-		switch steps[s.Step] {
-		case "dispatched":
+	for _, s := range t.plan.Steps {
+		switch state := t.steps[s.Step]; {
+		case state == protocol.StepDispatched:
 			running = true
-		case "errored":
+		case state == protocol.StepErrored:
 			errored = true
 			final++
-		case "completed", "skipped", "canceled":
+		case protocol.IsFinal(state):
 			final++
 		}
 	}
-	// No erro, o targets encerra os outros workers sem gravar o estado final deles
-	dead := pid > 0 && !source.IsProcessAlive(pid, created)
+	stopped := t.end != "" || now.Sub(t.lastRecord) > protocol.SilenceLimit
 	switch {
-	case errored && (!running || dead):
+	// No erro, o targets encerra os outros workers sem gravar o estado final deles
+	case errored && (!running || stopped):
 		return StatusError
-	// Sem pid (contrato events.jsonl), so o silencio mostra que o processo caiu
-	case running && (dead || pid <= 0 && isQuiet):
-		return StatusInterrupted
-	case running:
-		return StatusRunning
-	case final == len(plan.Steps):
+	case final == len(t.plan.Steps):
 		return StatusDone
-	case dead, isQuiet:
+	case stopped:
 		return StatusInterrupted
 	}
 	return StatusRunning
 }
 
-// started e o primeiro instante conhecido: inicio do processo do targets, log, telemetria
-// ou o proprio plano.
-func (a *active) started(p *Pipeline, created int64) int64 {
-	first := a.planMod.UnixMilli()
-	if created > 0 {
-		first = min(first, created)
+// pipeline monta o estado do pipeline para a página e para o retrato.
+func (t *tracked) pipeline(now time.Time) *Pipeline {
+	p := &Pipeline{
+		Status: t.status(now), PlanID: t.id, Plan: t.plan,
+		Steps: maps.Clone(t.steps), Meta: maps.Clone(t.meta), Log: slices.Clone(t.log),
+		WorkerLog: make(map[string][]WorkerLine, len(t.workers)),
+		Telemetry: make(map[string]Series, len(t.samples)),
 	}
-	for _, l := range p.Log {
-		if t, ok := l["_t"].(int64); ok && t < first {
-			first = t
-		}
+	// Cópias: a página serializa o estado fora da trava, enquanto novos registros chegam
+	for worker, lines := range t.workers {
+		p.WorkerLog[worker] = slices.Clone(lines)
 	}
-	for _, s := range p.Telemetry {
-		first = min(first, s.Start)
+	for step, list := range t.samples {
+		p.Telemetry[step] = series(list, telemetryPoints)
 	}
-	return first
+	p.Started = t.first
+	if p.Started == 0 {
+		p.Started = t.received.UnixMilli()
+	}
+	end := now.UnixMilli()
+	if p.Status != StatusRunning {
+		end = max(t.last, p.Started)
+		p.Ended = end
+	}
+	p.Elapsed = max(0, float64(end-p.Started)/1000)
+	return p
 }
 
-// lastActivity e a gravacao mais recente em qualquer fonte do pipeline.
-func (a *active) lastActivity() time.Time {
-	last := a.planMod
-	paths := []string{
-		a.log.Path(),
-		a.events.Path(),
-		a.plan.Path(a.plan.Sources.Telemetry),
-		filepath.Join(a.plan.Store, "meta", "progress"),
-		filepath.Join(a.plan.Store, "meta", "meta"),
-	}
-	files, _ := filepath.Glob(filepath.Join(a.plan.Path(a.plan.Sources.Telemetry), "*.log"))
-	for _, path := range append(paths, files...) {
-		if info, err := os.Stat(path); err == nil && info.ModTime().After(last) {
-			last = info.ModTime()
+// series resume as amostras de um passo, reduzidas a no máximo points (pico e média vêm de todas).
+func series(list []sample, points int) Series {
+	s := Series{Start: list[0].at}
+	var sum float64
+	for _, v := range list {
+		t := float64(v.at-s.Start) / 1000
+		s.T, s.Core, s.RSS = append(s.T, t), append(s.Core, v.core), append(s.RSS, v.rss)
+		sum += v.core
+		if v.rss > s.Peak {
+			s.Peak, s.PeakAt = v.rss, t
 		}
 	}
-	return last
+	s.Mean = sum / float64(len(list))
+	s.T, s.Core, s.RSS = reduce(s.T, points), reduce(s.Core, points), reduce(s.RSS, points)
+	return s
+}
+
+// reduce mantém no máximo n amostras igualmente espaçadas, sempre com a última.
+func reduce(values []float64, n int) []float64 {
+	if n < 2 || len(values) <= n {
+		return values
+	}
+	out := make([]float64, n)
+	for k := range out {
+		out[k] = values[k*(len(values)-1)/(n-1)]
+	}
+	return out
+}
+
+// planStatus resume o plano para GET /v1/plans/{PLAN_ID}.
+func (t *tracked) planStatus(now time.Time) protocol.PlanStatus {
+	s := protocol.PlanStatus{PlanID: t.id, Run: t.plan.Run, Pipeline: t.plan.Pipeline, LastSeq: t.lastSeq, StepsTotal: len(t.plan.Steps)}
+	switch t.status(now) {
+	case StatusRunning:
+		s.State = "running"
+	case StatusInterrupted:
+		s.State = protocol.EndInterrupted
+	default:
+		s.State = protocol.EndFinished
+	}
+	if t.lastSeq > 0 {
+		s.LastRecord = t.lastRecord.Format(time.RFC3339)
+	}
+	for _, step := range t.plan.Steps {
+		switch t.steps[step.Step] {
+		case protocol.StepCompleted, protocol.StepSkipped:
+			s.StepsDone++
+		case protocol.StepErrored:
+			s.StepsErrored++
+		}
+	}
+	return s
+}
+
+// release larga o que só a página ao vivo usa, depois que o retrato final foi gravado.
+func (t *tracked) release() {
+	t.log, t.samples, t.objects, t.workers = nil, map[string][]sample{}, map[string]Object{}, map[string][]WorkerLine{}
 }
