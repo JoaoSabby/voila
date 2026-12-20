@@ -53,7 +53,7 @@ alimenta a página, o histórico e os testes.
 - O RFC 8259 é norma da internet. O JSON Lines é convenção da comunidade; cada linha dele segue
   o RFC 8259.
 - Em JSON Lines, cada linha termina em `\n`, inclusive a última: sem ele, o Voilà entende que
-  a linha ainda está sendo gravada. `TestJSONLinesInput` fixa o que é aceito e recusado.
+  a linha ainda está sendo gravada. `TestJSONLinesInput` fixa o que é aceito e ignorado.
 - Outros formatos (JSON5, JSONC, BSON) não são usados.
 - Lista vazia deve sair como `[]`. Onde o Go ainda pode enviar `null`, o tipo na página diz
   isso (`LogLine[] | null`).
@@ -99,7 +99,7 @@ recuperar sozinho.
 | Fonte com erro de leitura | Só ela fica com o último valor; as outras seguem. Vai para o log e para o aviso do estado na tela |
 | Fonte em falha quando o pipeline acaba | Grava o retrato com o que há e o refaz quando a fonte volta |
 | Linha do log que não é um objeto JSON | Ignora a linha e avisa uma vez no log do Voilà |
-| Linha de evento fora do formato | Estados e metadados ficam com o último valor; registra o arquivo e a linha |
+| Linha de evento fora do formato | Ignora a linha, segue com as seguintes e avisa uma vez no log do Voilà, com o arquivo e a linha |
 | Parquet corrompido | Devolve erro no detalhe; o serviço segue |
 | inotify indisponível | Segue com a conferência a cada 2 segundos |
 | Pânico em uma etapa do ciclo | Registra no log e segue no próximo ciclo |

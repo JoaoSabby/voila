@@ -37,6 +37,8 @@ type Monitor struct {
 	current *active
 	ignored time.Time
 	failed  failures
+	// stale pede nova leitura do historico: na partida, a cada plano novo e a cada retrato
+	stale bool
 
 	mu      sync.Mutex
 	state   State
@@ -50,6 +52,7 @@ func New(cfg config.Config, sampler *host.Sampler) *Monitor {
 		sampler: sampler,
 		history: newHistoryIndex(cfg.HistoryDir),
 		failed:  failures{},
+		stale:   true,
 		state:   State{Voila: Version, History: []HistoryEntry{}},
 		changed: make(chan struct{}),
 	}
@@ -140,6 +143,7 @@ func (m *Monitor) scan() {
 	}
 	slog.Info("pipeline ativo", "plano", path, "pipeline", plan.Pipeline, "detalhe", plan.Detail)
 	m.current = newActive(path, mod, plan)
+	m.stale = true
 }
 
 // drop larga o pipeline ativo, se houver.
@@ -173,13 +177,21 @@ func (m *Monitor) refresh(now time.Time) {
 				} else {
 					a.saved, a.isPartial = p.Status, len(a.failed) > 0
 					slog.Info("retrato gravado", "arquivo", rel, "estado", p.Status)
+					if err := pruneRuns(m.cfg.HistoryDir, m.cfg.HistoryRuns); err != nil {
+						slog.Warn("histórico", "erro", err)
+					}
+					m.stale = true
 				}
 			}
 		}
 	}
-	history, _ := keep(m.failed, "histórico", before.History, func() ([]HistoryEntry, error) {
-		return m.history.list(), nil
-	})
+	history := before.History
+	if m.stale {
+		history, _ = keep(m.failed, "histórico", before.History, func() ([]HistoryEntry, error) {
+			return m.history.list(), nil
+		})
+		m.stale = false
+	}
 	failed := maps.Clone(m.failed)
 	if m.current != nil {
 		maps.Copy(failed, m.current.failed)

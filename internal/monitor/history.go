@@ -3,6 +3,7 @@ package monitor
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -113,4 +114,38 @@ func (h *historyIndex) list() []HistoryEntry {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Started > out[j].Started })
 	return out[:min(len(out), maxHistory)]
+}
+
+// pruneRuns apaga as pastas de execucao (RUN) mais antigas alem das keep gravadas por
+// ultimo; keep zero guarda todas. Cada retrato gravado atualiza a data da pasta do seu RUN,
+// por isso a execucao em andamento nunca e apagada.
+func pruneRuns(dir string, keep int) error {
+	if keep <= 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("limpando histórico: %w", err)
+	}
+	type run struct {
+		path string
+		mod  time.Time
+	}
+	var runs []run
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && e.IsDir() {
+			runs = append(runs, run{filepath.Join(dir, e.Name()), info.ModTime()})
+		}
+	}
+	if len(runs) <= keep {
+		return nil
+	}
+	sort.Slice(runs, func(i, j int) bool { return runs[i].mod.After(runs[j].mod) })
+	for _, r := range runs[keep:] {
+		if err := os.RemoveAll(r.path); err != nil {
+			return fmt.Errorf("limpando histórico: %w", err)
+		}
+		slog.Info("execução antiga apagada do histórico", "pasta", r.path)
+	}
+	return nil
 }

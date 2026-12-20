@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -40,21 +41,41 @@ comandos:
 
 func main() {
 	monitor.Version = version
-	command := "serve"
-	args := os.Args[1:]
-	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
-		command, args = args[0], args[1:]
+	command, configPath, err := parseArgs(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(0)
 	}
-	flags := flag.NewFlagSet("voila", flag.ExitOnError)
-	flags.Usage = func() { fmt.Fprint(os.Stderr, usage) }
-	configPath := flags.String("config", "voila.yaml", "arquivo de configuração")
-	flags.Parse(args)
-	if err := run(command, *configPath); err != nil {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "voila: %v\n\n%s", err, usage)
+		os.Exit(2)
+	}
+	if err := run(command, configPath); err != nil {
 		fmt.Fprintln(os.Stderr, "voila:", err)
 		os.Exit(1)
 	}
 }
 
+// parseArgs separa o comando, que vem antes das flags, do caminho do voila.yaml. Sobra de
+// argumento e erro: "voila -config x.yaml stop" nao pode virar serve.
+func parseArgs(args []string) (command, configPath string, err error) {
+	command = "serve"
+	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
+		command, args = args[0], args[1:]
+	}
+	flags := flag.NewFlagSet("voila", flag.ContinueOnError)
+	flags.SetOutput(io.Discard) // o erro e o uso saem uma vez so, pelo main
+	config := flags.String("config", "voila.yaml", "arquivo de configuração")
+	if err := flags.Parse(args); err != nil {
+		return "", "", err
+	}
+	if flags.NArg() > 0 {
+		return "", "", fmt.Errorf("argumento fora de lugar %q: o comando vem antes das flags", flags.Arg(0))
+	}
+	return command, *config, nil
+}
+
+// run executa o comando com o voila.yaml indicado.
 func run(command, configPath string) error {
 	if command == "version" {
 		fmt.Println("Voilà", version)
@@ -89,6 +110,7 @@ func run(command, configPath string) error {
 	return fmt.Errorf("comando desconhecido %q\n%s", command, usage)
 }
 
+// address e o endereco host:porta da pagina.
 func address(cfg config.Config) string {
 	return net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 }

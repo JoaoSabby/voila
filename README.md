@@ -143,9 +143,13 @@ host: 127.0.0.1
 
 # Porta da pagina (padrao: 8765)
 port: 8765
+
+# Quantas execucoes (RUN) o historico guarda; 0 guarda todas (padrao: 50)
+voila_history_runs: 50
 ```
 
-As três primeiras chaves são obrigatórias. A pasta de log recebe `voila.log` e `voila.pid`. Caminhos relativos são lidos a partir da pasta do
+As três primeiras chaves são obrigatórias. Ao gravar um retrato, o Voilà apaga as pastas de
+execução mais antigas do histórico além das `voila_history_runs` gravadas por último. A pasta de log recebe `voila.log` e `voila.pid`. Caminhos relativos são lidos a partir da pasta do
 `voila.yaml`.
 
 ### Plano do pipeline

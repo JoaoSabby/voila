@@ -10,14 +10,15 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Config descreve qual plano o Voilà acompanha, onde guarda o historico e o log e como
-// serve a tela.
+// Config descreve qual plano o Voilà acompanha, onde guarda o historico e o log, quantos
+// processos (RUN) o historico guarda e como serve a tela.
 type Config struct {
-	PlanFile   string `yaml:"voila_pipeline_plan_file"`
-	HistoryDir string `yaml:"voila_historical_dir"`
-	LogDir     string `yaml:"voila_log_file"`
-	Host       string `yaml:"host"`
-	Port       int    `yaml:"port"`
+	PlanFile    string `yaml:"voila_pipeline_plan_file"`
+	HistoryDir  string `yaml:"voila_historical_dir"`
+	LogDir      string `yaml:"voila_log_file"`
+	Host        string `yaml:"host"`
+	Port        int    `yaml:"port"`
+	HistoryRuns int    `yaml:"voila_history_runs"`
 }
 
 // PIDFile e o arquivo com o pid do servico, de nome fixo na pasta de log.
@@ -32,7 +33,7 @@ func Read(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("lendo %s: %w", path, err)
 	}
-	cfg := Config{Host: "127.0.0.1", Port: 8765}
+	cfg := Config{Host: "127.0.0.1", Port: 8765, HistoryRuns: 50}
 	if err := yaml.Unmarshal(text, &cfg); err != nil {
 		return Config{}, fmt.Errorf("lendo %s: %w", path, err)
 	}
@@ -41,6 +42,9 @@ func Read(path string) (Config, error) {
 	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		return Config{}, errors.New("voila.yaml: port fora do intervalo")
+	}
+	if cfg.HistoryRuns < 0 {
+		return Config{}, errors.New("voila.yaml: voila_history_runs negativo")
 	}
 	base := filepath.Dir(path)
 	for _, p := range []*string{&cfg.PlanFile, &cfg.HistoryDir, &cfg.LogDir} {

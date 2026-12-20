@@ -26,13 +26,14 @@ type Series struct {
 type Telemetry struct {
 	dir   string
 	tails map[string]*Tail
+	lines map[string][][]byte // linhas lidas de cada arquivo, pois pico e media usam a serie inteira
 }
 
 var telemetryName = regexp.MustCompile(`^(.+)_(\d{8}T\d{6})\.log$`)
 
 // NewTelemetry cria o leitor da pasta.
 func NewTelemetry(dir string) *Telemetry {
-	return &Telemetry{dir: dir, tails: map[string]*Tail{}}
+	return &Telemetry{dir: dir, tails: map[string]*Tail{}, lines: map[string][][]byte{}}
 }
 
 // Read devolve a serie de cada passo, da execucao mais recente, reduzida a no
@@ -53,17 +54,30 @@ func (tm *Telemetry) Read(points int) (map[string]Series, error) {
 		}
 	}
 	out := make(map[string]Series, len(latest))
+	current := make(map[string]bool, len(latest))
 	for step, name := range latest {
 		path := filepath.Join(tm.dir, name)
+		current[path] = true
 		if tm.tails[path] == nil {
 			tm.tails[path] = NewTail(path)
 		}
-		lines, err := tm.tails[path].Lines()
+		fresh, reset, err := tm.tails[path].Lines()
 		if err != nil {
 			return nil, err
 		}
-		if s, ok := parseAutometric(lines, points); ok {
+		if reset {
+			tm.lines[path] = nil
+		}
+		tm.lines[path] = append(tm.lines[path], fresh...)
+		if s, ok := parseAutometric(tm.lines[path], points); ok {
 			out[step] = s
+		}
+	}
+	// Execucoes antigas de um passo nao sao mais lidas: largam a memoria
+	for path := range tm.tails {
+		if !current[path] {
+			delete(tm.tails, path)
+			delete(tm.lines, path)
 		}
 	}
 	return out, nil

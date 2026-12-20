@@ -24,8 +24,8 @@ const (
 	StatusInterrupted = "interrupted"
 )
 
-// maxLogLines limita o log enviado a tela.
-// atalho: so as ultimas linhas vao para a tela; paginar o log se um pipeline passar disso.
+// maxLogLines limita o log guardado na memoria e enviado a tela.
+// atalho: so as ultimas linhas ficam na memoria e vao para a tela; paginar o log lendo o arquivo se a tela precisar de mais.
 const maxLogLines = 2000
 
 // telemetryPoints limita as amostras de cada passo enviadas a tela (pico e media usam todas).
@@ -62,7 +62,7 @@ type active struct {
 	planMod   time.Time
 	plan      source.Plan
 	log       *source.Log
-	events    *source.Tail
+	events    *source.Events
 	telemetry *source.Telemetry
 	process   process
 	failed    failures
@@ -82,8 +82,8 @@ func newActive(path string, mod time.Time, plan source.Plan) *active {
 		planPath:  path,
 		planMod:   mod,
 		plan:      plan,
-		log:       source.NewLog(plan.Path(plan.Sources.Logger)),
-		events:    source.NewTail(plan.Path(plan.Sources.Events)),
+		log:       source.NewLog(plan.Path(plan.Sources.Logger), maxLogLines),
+		events:    source.NewEvents(plan.Path(plan.Sources.Events)),
 		telemetry: source.NewTelemetry(plan.Path(plan.Sources.Telemetry)),
 		failed:    failures{},
 	}
@@ -102,7 +102,7 @@ func (a *active) read(now time.Time, inactive time.Duration) *Pipeline {
 		// Estados e metadados vem do mesmo arquivo
 		p.Meta = before.Meta
 		p.Steps, isCurrent = keep(a.failed, "eventos", before.Steps, func() (map[string]string, error) {
-			steps, meta, err := source.ReadEvents(a.events)
+			steps, meta, err := a.events.Read()
 			if err == nil {
 				p.Meta = meta
 			}
@@ -129,11 +129,10 @@ func (a *active) read(now time.Time, inactive time.Duration) *Pipeline {
 	since := created / 1000 * 1000
 	p.Log, _ = keep(a.failed, "log", before.Log, func() ([]source.LogLine, error) {
 		lines, err := a.log.Read()
-		lines = slices.DeleteFunc(lines, func(l source.LogLine) bool {
+		return slices.DeleteFunc(lines, func(l source.LogLine) bool {
 			t, ok := l["_t"].(int64)
 			return ok && t < since
-		})
-		return lines[max(0, len(lines)-maxLogLines):], err
+		}), err
 	})
 	p.Telemetry, _ = keep(a.failed, "telemetria", before.Telemetry, func() (map[string]source.Series, error) {
 		series, err := asJSON(a.telemetry.Read(telemetryPoints))
@@ -175,7 +174,8 @@ func status(plan source.Plan, steps map[string]string, pid int, created int64, i
 	switch {
 	case errored && (!running || dead):
 		return StatusError
-	case running && dead:
+	// Sem pid (contrato events.jsonl), so o silencio mostra que o processo caiu
+	case running && (dead || pid <= 0 && isQuiet):
 		return StatusInterrupted
 	case running:
 		return StatusRunning
