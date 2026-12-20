@@ -55,15 +55,8 @@ type Pipeline struct {
 	WorkerLog map[string][]WorkerLine `json:"workerLog"`
 }
 
-// Meta é o resultado de um passo que já terminou.
-type Meta struct {
-	Seconds  float64 `json:"seconds"`
-	Bytes    float64 `json:"bytes"`
-	Format   string  `json:"format"`
-	Time     string  `json:"time"`
-	Warnings string  `json:"warnings,omitempty"`
-	Error    string  `json:"error,omitempty"`
-}
+// Meta é o resultado de um passo que já terminou, com os campos do meta/meta do targets.
+type Meta = source.Meta
 
 // Series é a telemetria de um passo: t em segundos desde start, core em %, rss e peak em MB.
 type Series struct {
@@ -84,11 +77,7 @@ type WorkerLine struct {
 }
 
 // Object é a prévia do retorno de um nó: colunas, total de linhas e as primeiras linhas.
-type Object struct {
-	Columns []string   `json:"columns"`
-	Rows    [][]string `json:"rows"`
-	NumRows int64      `json:"numRows"`
-}
+type Object = source.Object
 
 // sample é uma amostra de telemetria; at em milissegundos, rss em MB.
 type sample struct {
@@ -287,6 +276,8 @@ func (t *tracked) planStatus(now time.Time) protocol.PlanStatus {
 			s.StepsDone++
 		case protocol.StepErrored:
 			s.StepsErrored++
+		case protocol.StepCanceled:
+			s.StepsCanceled++
 		}
 	}
 	return s

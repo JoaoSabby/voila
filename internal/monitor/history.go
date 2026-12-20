@@ -1,11 +1,14 @@
 package monitor
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -47,14 +50,14 @@ func saveSnapshot(dir string, p *Pipeline) (string, error) {
 	return rel, nil
 }
 
-// safeName deixa so letras, digitos, "-", "_" e "." num nome de arquivo.
+// safeName escapa o texto em um nome de arquivo sem "/", como numa URL ("a b" vira "a%20b"):
+// nomes diferentes nunca caem no mesmo arquivo, e "." ou ".." não apontam para outra pasta.
 func safeName(text string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '-' || r == '_' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
-			return r
-		}
-		return '_'
-	}, strings.ReplaceAll(text, "..", "_"))
+	name := url.PathEscape(text)
+	if name == "." || name == ".." {
+		return strings.ReplaceAll(name, ".", "%2E")
+	}
+	return name
 }
 
 // historyIndex guarda o resumo de cada retrato, lido uma vez por arquivo e versao.
@@ -90,7 +93,7 @@ func (h *historyIndex) list() []HistoryEntry {
 		rel, _ := filepath.Rel(h.dir, path)
 		h.mods[path] = info.ModTime()
 		h.entries[path] = HistoryEntry{
-			File: filepath.ToSlash(rel), Run: filepath.Base(filepath.Dir(path)),
+			File: filepath.ToSlash(rel), Run: cmp.Or(p.Plan.Run, filepath.Base(filepath.Dir(path))),
 			Process: p.Plan.Process, Pipeline: p.Plan.Pipeline,
 			Status: p.Status, Started: p.Started, Elapsed: p.Elapsed,
 		}
@@ -108,7 +111,7 @@ func (h *historyIndex) list() []HistoryEntry {
 	return out[:min(len(out), maxHistory)]
 }
 
-// pruneRuns apaga as pastas de execucao (RUN) mais antigas alem das keep gravadas por
+// pruneRuns apaga as pastas de execucao (RUN), as que guardam retratos, mais antigas alem das keep gravadas por
 // ultimo; keep zero guarda todas. Cada retrato gravado atualiza a data da pasta do seu RUN,
 // por isso a execucao em andamento nunca e apagada.
 func pruneRuns(dir string, keep int) error {
@@ -125,8 +128,10 @@ func pruneRuns(dir string, keep int) error {
 	}
 	var runs []run
 	for _, e := range entries {
-		if info, err := e.Info(); err == nil && e.IsDir() {
-			runs = append(runs, run{filepath.Join(dir, e.Name()), info.ModTime()})
+		path := filepath.Join(dir, e.Name())
+		// Só pasta com retrato é execução: outra pasta posta ali por engano nunca é apagada
+		if info, err := e.Info(); err == nil && e.IsDir() && hasSnapshot(path) {
+			runs = append(runs, run{path, info.ModTime()})
 		}
 	}
 	if len(runs) <= keep {
@@ -140,4 +145,12 @@ func pruneRuns(dir string, keep int) error {
 		slog.Info("execução antiga apagada do histórico", "pasta", r.path)
 	}
 	return nil
+}
+
+// hasSnapshot diz se a pasta guarda ao menos um retrato (.json).
+func hasSnapshot(dir string) bool {
+	entries, _ := os.ReadDir(dir)
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return e.Type().IsRegular() && filepath.Ext(e.Name()) == ".json"
+	})
 }

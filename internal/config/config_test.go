@@ -31,12 +31,14 @@ func TestReadDefaultsAndRelativePaths(t *testing.T) {
 
 func TestReadRejects(t *testing.T) {
 	cases := map[string]string{
-		"sem historico":         "voila_log_file: /l\n",
-		"historico negativo":    "voila_historical_dir: /h\nvoila_log_file: /l\nvoila_history_runs: -1\n",
-		"porta":                 "voila_historical_dir: /h\nvoila_log_file: /l\nport: 70000\n",
-		"rede sem segredo":      "voila_historical_dir: /h\nvoila_log_file: /l\nhost: 0.0.0.0\nvoila_tls_cert_file: c\nvoila_tls_key_file: k\n",
-		"rede sem TLS":          "voila_historical_dir: /h\nvoila_log_file: /l\nhost: 0.0.0.0\nvoila_api_token_file: t\n",
-		"certificado sem chave": "voila_historical_dir: /h\nvoila_log_file: /l\nvoila_tls_cert_file: c\n",
+		"sem historico":          "voila_log_file: /l\n",
+		"historico negativo":     "voila_historical_dir: /h\nvoila_log_file: /l\nvoila_history_runs: -1\n",
+		"porta":                  "voila_historical_dir: /h\nvoila_log_file: /l\nport: 70000\n",
+		"rede sem segredo":       "voila_historical_dir: /h\nvoila_log_file: /l\nhost: 0.0.0.0\nvoila_tls_cert_file: c\nvoila_tls_key_file: k\n",
+		"rede sem TLS":           "voila_historical_dir: /h\nvoila_log_file: /l\nhost: 0.0.0.0\nvoila_api_token_file: t\n",
+		"certificado sem chave":  "voila_historical_dir: /h\nvoila_log_file: /l\nvoila_tls_cert_file: c\n",
+		"log no historico":       "voila_historical_dir: /h\nvoila_log_file: /h/log\n",
+		"log igual ao historico": "voila_historical_dir: /h\nvoila_log_file: /h\n",
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {

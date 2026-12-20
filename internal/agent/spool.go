@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/JoaoSabby/voila/internal/protocol"
 )
+
+// maxRecord é o maior registro aceito na fila: metade do corpo, para todo registro caber num lote.
+const maxRecord = protocol.MaxBody / 2
 
 // spool é a fila local: cada registro é gravado em spool.jsonl, na linha do seu SEQ, antes do
 // envio; spool.ack guarda o último SEQ confirmado pelo servidor e spool.id o PLAN_ID da fila.
@@ -41,6 +45,9 @@ func openSpool(dir, planID string) (*spool, error) {
 		if err := writeAtomic(s.path("spool.id"), planID+"\n"); err != nil {
 			return nil, err
 		}
+	}
+	if err := dropPartial(s.path("spool.jsonl")); err != nil {
+		return nil, err
 	}
 	if text, err := os.ReadFile(s.path("spool.ack")); err == nil {
 		s.ack, _ = strconv.ParseInt(strings.TrimSpace(string(text)), 10, 64)
@@ -93,6 +100,17 @@ func (s *spool) add(r protocol.Record) error {
 	if err != nil {
 		return fmt.Errorf("gravando na fila: %w", err)
 	}
+	if len(line) > maxRecord && r.Kind == protocol.KindObject {
+		// Prévia grande demais vai só com as colunas e o total de linhas
+		r.Rows = nil
+		if line, err = json.Marshal(r); err != nil {
+			return fmt.Errorf("gravando na fila: %w", err)
+		}
+	}
+	if len(line) > maxRecord {
+		logf("registro %s de %d bytes acima do limite de %d; descartado", r.Kind, len(line), maxRecord)
+		return nil
+	}
 	if _, err := s.file.Write(append(line, '\n')); err != nil {
 		return fmt.Errorf("gravando na fila: %w", err)
 	}
@@ -131,6 +149,38 @@ func writeAtomic(path, text string) error {
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("gravando %s: %w", path, err)
+	}
+	return nil
+}
+
+// batch devolve os primeiros pendentes que cabem num lote: até MaxBatch registros e MaxBody
+// bytes, contando a quebra de linha de cada um. Sempre leva ao menos um registro.
+func (s *spool) batch() [][]byte {
+	size := 0
+	for k, line := range s.pending {
+		size += len(line) + 1
+		if k == protocol.MaxBatch || size > protocol.MaxBody {
+			return s.pending[:max(k, 1)]
+		}
+	}
+	return s.pending
+}
+
+// dropPartial corta a última linha sem quebra de linha, deixada por uma gravação interrompida
+// (disco cheio, queda da máquina): reenviada, ela seria recusada pelo servidor.
+func dropPartial(path string) error {
+	text, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("lendo a fila: %w", err)
+	}
+	if len(text) == 0 || text[len(text)-1] == '\n' {
+		return nil
+	}
+	if err := os.Truncate(path, int64(bytes.LastIndexByte(text, '\n')+1)); err != nil {
+		return fmt.Errorf("limpando a fila: %w", err)
 	}
 	return nil
 }
