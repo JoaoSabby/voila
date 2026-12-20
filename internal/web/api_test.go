@@ -62,7 +62,7 @@ func TestAPIFlow(t *testing.T) {
 		{"lote", "POST", records, jsonl, example(t, "records_valid.jsonl"), 202, ""},
 		{"lote repetido", "POST", records, jsonl, example(t, "records_valid.jsonl"), 202, ""},
 		{"buraco na sequencia", "POST", records, jsonl, `{"SEQ":20,"KIND":"alive","TIME":"2026-12-20T08:00:00Z"}`, 409, `"NEXT_SEQ":12`},
-		{"corpo grande", "POST", records, jsonl, strings.Repeat(" ", 1<<20+1), 413, "1 MiB"},
+		{"corpo grande", "POST", records, jsonl, strings.Repeat(`{"SEQ":12,"KIND":"alive","TIME":"2026-12-20T08:00:00Z"}`+"\n", 1<<20/50), 413, "1 MiB"},
 		{"situacao", "GET", plans, "", "", 200, `"STATE":"finished","LAST_SEQ":11`},
 		{"saude conta o tipo ignorado", "GET", "/v1/health", "", "", 200, `"IGNORED":1`},
 	}
@@ -78,7 +78,7 @@ func TestAPIFlow(t *testing.T) {
 	}
 }
 
-// Com segredo, toda rota /v1/ exige a credencial; a página continua aberta
+// Com segredo, toda rota exige a credencial: Bearer para o agente, HTTP Basic para o navegador
 func TestAPIToken(t *testing.T) {
 	history := t.TempDir()
 	h := NewHandler(monitor.New(config.Config{HistoryDir: history}, nil), history, "s3gredo")
@@ -91,7 +91,16 @@ func TestAPIToken(t *testing.T) {
 	if code, _ := call(h, "GET", "/v1/health", "", "s3gredo", ""); code != 200 {
 		t.Errorf("credencial certa: %d", code)
 	}
-	if code, _ := call(h, "GET", "/api/state", "", "", ""); code != 200 {
-		t.Errorf("pagina: %d", code)
+	if code, _ := call(h, "GET", "/api/state", "", "", ""); code != 401 {
+		t.Errorf("pagina sem credencial: %d", code)
+	}
+	for password, want := range map[string]int{"s3gredo": 200, "errado": 401} {
+		req := httptest.NewRequest("GET", "/api/state", nil)
+		req.SetBasicAuth("qualquer", password)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want || want == 401 && rec.Header().Get("WWW-Authenticate") == "" {
+			t.Errorf("pagina com senha %q: %d", password, rec.Code)
+		}
 	}
 }

@@ -130,7 +130,9 @@ type PlanStatus struct {
 	StepsTotal   int    `json:"STEPS_TOTAL"`
 	StepsDone    int    `json:"STEPS_DONE"`
 	StepsErrored int    `json:"STEPS_ERRORED"`
-	URL          string `json:"URL"`
+	// StepsCanceled conta os passos cancelados, que não entram em STEPS_DONE nem em STEPS_ERRORED.
+	StepsCanceled int    `json:"STEPS_CANCELED,omitempty"`
+	URL           string `json:"URL"`
 }
 
 // Failure é o corpo de toda resposta de erro. NextSeq vem só no conflito de sequência.
@@ -231,10 +233,14 @@ func (e *LineError) Unwrap() error { return e.Err }
 // DecodeRecords lê um lote em JSON Lines e valida cada registro. Linhas em branco são puladas;
 // a primeira linha inválida recusa o lote inteiro com um *LineError.
 func DecodeRecords(r io.Reader) ([]Record, error) {
+	// Lido inteiro antes: o erro de tamanho do corpo vem antes da linha cortada no limite
+	body, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("lendo o lote: %w", err)
+	}
 	var out []Record
-	scanner := bufio.NewScanner(r)
-	// Buffer acima do limite do corpo: quem chama corta o corpo antes, com o erro de tamanho
-	scanner.Buffer(make([]byte, 64*1024), MaxBody+64*1024)
+	scanner := bufio.NewScanner(bytes.NewReader(body))
+	scanner.Buffer(make([]byte, 64*1024), len(body)+64*1024)
 	for n := 1; scanner.Scan(); n++ {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {

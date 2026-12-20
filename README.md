@@ -97,6 +97,8 @@ flowchart LR
    registros voltarem, a marca sai.
 6. Ao terminar, o painel grava um retrato em `<voila_historical_dir>/<RUN>/<PIPELINE>.json`, fora
    do store. O conjunto `RUN` e `PIPELINE` identifica a execução: repeti-lo substitui o retrato.
+   Espaço, `/`, `%` e letras acentuadas vão escapados no nome do arquivo, como numa URL
+   (`2026 12` vira `2026%2012`), para nomes diferentes nunca caírem no mesmo arquivo.
 7. O painel volta a esperar o próximo plano e só para com `voila stop`.
 
 O painel não abre nenhum arquivo do pipeline. Se ele cair, o agente guarda os registros na fila
@@ -182,14 +184,15 @@ voila_history_runs: 50
 ```
 
 As duas primeiras chaves são obrigatórias. Ao gravar um retrato, o Voilà apaga as pastas de
-execução mais antigas do histórico além das `voila_history_runs` gravadas por último. A pasta de
-log recebe `voila.log` e `voila.pid`. Caminhos relativos são lidos a partir da pasta do
-`voila.yaml`.
+execução mais antigas do histórico além das `voila_history_runs` gravadas por último; só conta
+como execução a pasta que guarda retratos. A pasta de log recebe `voila.log` e `voila.pid`.
+Caminhos relativos são lidos a partir da pasta do `voila.yaml`.
 
-Com `host` em loopback (`127.0.0.1`, `::1` ou `localhost`), a API não exige credencial. Fora
-dele, o Voilà só sobe com `voila_api_token_file`, `voila_tls_cert_file` e `voila_tls_key_file`:
-a página e a API passam a responder por HTTPS, e toda rota `/v1/` exige
-`Authorization: Bearer <segredo>`.
+Com `host` em loopback (`127.0.0.1`, `::1` ou `localhost`), a página e a API não exigem
+credencial. Fora dele, o Voilà só sobe com `voila_api_token_file`, `voila_tls_cert_file` e
+`voila_tls_key_file`: a página e a API passam a responder por HTTPS, e toda rota exige o segredo.
+O agente envia `Authorization: Bearer <segredo>`; o navegador abre a janela de login, em que o
+usuário é livre e a senha é o segredo.
 
 ### Protocolo de entrada v1
 

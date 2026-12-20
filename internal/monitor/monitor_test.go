@@ -209,18 +209,68 @@ func TestPruneRuns(t *testing.T) {
 		}
 	}
 	write(t, filepath.Join(dir, "solto.json"), "{}")
+	// Pasta sem retrato (por exemplo, a de log) nunca conta como execução
+	if err := os.Mkdir(filepath.Join(dir, "log"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(dir, "log"), now.Add(-10*time.Hour), now.Add(-10*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if err := pruneRuns(dir, 0); err != nil {
 		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 4 {
+	if entries, _ := os.ReadDir(dir); len(entries) != 5 {
 		t.Fatalf("zero deve guardar tudo: %v", entries)
 	}
 	if err := pruneRuns(dir, 2); err != nil {
 		t.Fatal(err)
 	}
-	for run, kept := range map[string]bool{"antigo": false, "medio": true, "novo": true, "solto.json": true} {
+	for run, kept := range map[string]bool{"antigo": false, "medio": true, "novo": true, "solto.json": true, "log": true} {
 		if _, err := os.Stat(filepath.Join(dir, run)); (err == nil) != kept {
 			t.Errorf("%s: mantido %v, esperado %v", run, err == nil, kept)
 		}
+	}
+}
+
+// Plano anterior interrompido e já gravado deixa de ser remontado, mas volta quando os
+// registros voltam, e o retrato passa a ter o estado final
+func TestStoppedPlanResumes(t *testing.T) {
+	history := t.TempDir()
+	m := New(config.Config{HistoryDir: history}, nil)
+	m.PutPlan(idA, plan("vendas"))
+	m.Apply(idA, records(t, 1, `{"KIND":"step","STEP":"a","STATE":"dispatched"}`))
+	m.PutPlan(idB, plan("clientes"))
+	m.refresh(time.Now().Add(protocol.SilenceLimit + time.Second))
+	m.refresh(time.Now().Add(protocol.SilenceLimit + 2*time.Second))
+	m.Apply(idA, records(t, 2, `{"KIND":"step","STEP":"a","STATE":"completed"}`, `{"KIND":"step","STEP":"b","STATE":"completed"}`))
+	m.refresh(time.Now())
+	var p Pipeline
+	text, err := os.ReadFile(filepath.Join(history, "r1", "vendas.json"))
+	if err != nil || json.Unmarshal(text, &p) != nil || p.Status != StatusDone {
+		t.Fatalf("retrato: %q %v", p.Status, err)
+	}
+}
+
+// Passo cancelado aparece em STEPS_CANCELED
+func TestPlanStatusCountsCanceled(t *testing.T) {
+	m := New(config.Config{HistoryDir: t.TempDir()}, nil)
+	m.PutPlan(idA, plan("estoque"))
+	m.Apply(idA, records(t, 1, `{"KIND":"step","STEP":"a","STATE":"completed"}`, `{"KIND":"step","STEP":"b","STATE":"canceled"}`))
+	if s, _ := m.PlanStatus(idA); s.State != "finished" || s.StepsDone != 1 || s.StepsCanceled != 1 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// Nomes diferentes nunca caem no mesmo arquivo, e "." ou ".." não saem da pasta
+func TestSafeName(t *testing.T) {
+	cases := map[string]string{"r1": "r1", "2026_12": "2026_12", "2026 12": "2026%2012", "a/b": "a%2Fb", ".": "%2E", "..": "%2E%2E", "a..b": "a..b"}
+	for in, want := range cases {
+		if got := safeName(in); got != want {
+			t.Errorf("%q: %q, esperado %q", in, got, want)
+		}
+	}
+	long := strings.Repeat("é", 100)
+	if a, b := safeName(long+"a"), safeName(long+"b"); len(a) != maxName || a == b {
+		t.Errorf("nome longo: %d bytes, %q e %q", len(a), a, b)
 	}
 }

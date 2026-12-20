@@ -77,9 +77,6 @@ func Run(ctx context.Context, opt Options) error {
 		}
 		token = strings.TrimSpace(string(text))
 	}
-	if opt.Store == "" || opt.URL == "" {
-		return errors.New("-store e -url são obrigatórios")
-	}
 	q, err := openSpool(filepath.Join(opt.Store, "voila"), plan.PlanID)
 	if err != nil {
 		return err
@@ -242,7 +239,7 @@ func (a *agent) send(ctx context.Context) error {
 	}
 	replanned := false
 	for len(a.spool.pending) > 0 {
-		batch := a.spool.pending[:min(len(a.spool.pending), protocol.MaxBatch)]
+		batch := a.spool.batch()
 		err := a.client.postRecords(ctx, a.plan.PlanID, batch)
 		var gap *seqGap
 		switch {

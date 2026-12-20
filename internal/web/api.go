@@ -22,12 +22,10 @@ const (
 	contentRecords = "application/jsonl"
 )
 
-// handleAPI registra as rotas do protocolo v1. Com token, toda rota exige
-// "Authorization: Bearer <token>".
-func handleAPI(mux *http.ServeMux, m *monitor.Monitor, token string) {
-	route := func(pattern string, handler http.HandlerFunc) {
-		mux.Handle(pattern, requireToken(token, handler))
-	}
+// handleAPI registra as rotas do protocolo v1; o segredo é conferido por requireToken, em
+// volta de todas as rotas.
+func handleAPI(mux *http.ServeMux, m *monitor.Monitor) {
+	route := mux.HandleFunc
 	route("GET /v1/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, protocol.Health{Version: monitor.Version, Protocols: []string{protocol.Version}, Ignored: m.Ignored()})
 	})
@@ -85,13 +83,19 @@ func handleAPI(mux *http.ServeMux, m *monitor.Monitor, token string) {
 }
 
 // requireToken recusa com 401 a requisição sem o segredo; sem token configurado, deixa passar.
+// O agente manda "Authorization: Bearer <token>"; o navegador usa HTTP Basic, com o segredo
+// como senha e qualquer usuário, pedido pela janela de login do próprio navegador.
 func requireToken(token string, next http.Handler) http.Handler {
 	if token == "" {
 		return next
 	}
-	want := []byte("Bearer " + token)
+	bearer, secret := []byte("Bearer "+token), []byte(token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+		_, password, basic := r.BasicAuth()
+		okBearer := subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), bearer) == 1
+		okBasic := basic && subtle.ConstantTimeCompare([]byte(password), secret) == 1
+		if !okBearer && !okBasic {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Voila", charset="UTF-8"`)
 			fail(w, http.StatusUnauthorized, "credencial ausente ou inválida")
 			return
 		}

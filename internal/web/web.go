@@ -22,7 +22,7 @@ var assets embed.FS
 const heartbeat = 15 * time.Second
 
 // NewHandler monta as rotas da página (a tela, /api/state, /api/events, /api/object e
-// /api/history) e as do protocolo de entrada (/v1/). Com token, as rotas /v1/ exigem o segredo.
+// /api/history) e as do protocolo de entrada (/v1/). Com token, toda rota exige o segredo.
 func NewHandler(m *monitor.Monitor, historyDir, token string) http.Handler {
 	static, _ := fs.Sub(assets, "assets")
 	history := os.DirFS(historyDir)
@@ -61,8 +61,8 @@ func NewHandler(m *monitor.Monitor, historyDir, token string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(text)
 	})
-	handleAPI(mux, m, token)
-	return mux
+	handleAPI(mux, m)
+	return requireToken(token, mux)
 }
 
 // writeJSON responde v em JSON, sem cache.
@@ -86,12 +86,7 @@ func streamState(w http.ResponseWriter, r *http.Request, m *monitor.Monitor) {
 	beat := time.NewTicker(heartbeat)
 	defer beat.Stop()
 	for {
-		state, changed := m.Changes()
-		data, err := json.Marshal(state)
-		if err != nil {
-			slog.Warn("evento", "erro", err)
-			return
-		}
+		data, changed := m.Changes()
 		if !send(w, rc, "data: "+string(data)+"\n\n") {
 			return
 		}

@@ -55,12 +55,13 @@ type Monitor struct {
 	current string   // plano em destaque na página
 	stale   bool     // pede nova leitura do histórico: na partida, a cada plano novo e a cada retrato
 	state   State
+	data    []byte // state em JSON, serializado uma vez para todas as abas
 	changed chan struct{}
 }
 
 // New prepara o monitor; o estado começa a ser calculado em Run.
 func New(cfg config.Config, sampler *host.Sampler) *Monitor {
-	return &Monitor{
+	m := &Monitor{
 		cfg:     cfg,
 		sampler: sampler,
 		history: newHistoryIndex(cfg.HistoryDir),
@@ -70,6 +71,8 @@ func New(cfg config.Config, sampler *host.Sampler) *Monitor {
 		state:   State{Voila: Version, History: []HistoryEntry{}},
 		changed: make(chan struct{}),
 	}
+	m.data, _ = json.Marshal(m.state)
+	return m
 }
 
 // State devolve o último estado calculado.
@@ -79,11 +82,12 @@ func (m *Monitor) State() State {
 	return m.state
 }
 
-// Changes devolve o último estado calculado e um canal que fecha quando ele for trocado.
-func (m *Monitor) Changes() (State, <-chan struct{}) {
+// Changes devolve o último estado calculado, já em JSON, e um canal que fecha quando ele for
+// trocado.
+func (m *Monitor) Changes() ([]byte, <-chan struct{}) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.state, m.changed
+	return m.data, m.changed
 }
 
 // Ignored devolve quantos registros de KIND desconhecido foram ignorados desde a partida.
@@ -213,7 +217,8 @@ func (m *Monitor) refresh(now time.Time) {
 	var shown *Pipeline
 	for id, t := range m.plans {
 		isCurrent := id == m.current
-		if t.saved != "" && t.end != "" && !isCurrent {
+		// Plano parado e já gravado não é remontado; se os registros voltarem, o estado muda
+		if status := t.status(now); !isCurrent && status != StatusRunning && t.saved == status {
 			continue
 		}
 		p := t.pipeline(now)
@@ -232,6 +237,12 @@ func (m *Monitor) refresh(now time.Time) {
 		m.stale = false
 	}
 	m.state = State{Voila: Version, Now: now.UnixMilli(), Host: snap, Pipeline: shown, History: history, Failures: slices.Sorted(maps.Keys(m.failed))}
+	data, err := json.Marshal(m.state)
+	if err != nil {
+		slog.Warn("estado", "erro", err)
+		return
+	}
+	m.data = data
 	close(m.changed)
 	m.changed = make(chan struct{})
 }
