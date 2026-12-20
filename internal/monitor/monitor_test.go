@@ -269,4 +269,8 @@ func TestSafeName(t *testing.T) {
 			t.Errorf("%q: %q, esperado %q", in, got, want)
 		}
 	}
+	long := strings.Repeat("é", 100)
+	if a, b := safeName(long+"a"), safeName(long+"b"); len(a) != maxName || a == b {
+		t.Errorf("nome longo: %d bytes, %q e %q", len(a), a, b)
+	}
 }

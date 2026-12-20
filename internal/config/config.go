@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -64,10 +63,6 @@ func Read(path string) (Config, error) {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(base, *p)
 		}
-	}
-	// Cada pasta de primeiro nível do histórico é uma execução, apagada quando fica antiga
-	if rel, err := filepath.Rel(cfg.HistoryDir, cfg.LogDir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return Config{}, errors.New("voila.yaml: voila_log_file não pode ficar dentro de voila_historical_dir")
 	}
 	return cfg, nil
 }

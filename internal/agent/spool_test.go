@@ -42,7 +42,8 @@ func TestSendSplitsBatchBySize(t *testing.T) {
 	}
 }
 
-// Registro acima do limite: a prévia vai sem as linhas, e o resto é descartado
+// Registro acima do limite: a prévia vai sem as linhas, os textos são cortados, e o que
+// continua grande demais (aqui, as colunas) é descartado
 func TestAddLimitsRecordSize(t *testing.T) {
 	q, err := openSpool(filepath.Join(t.TempDir(), "voila"), "3f6c1b2e-8d4a-4c7f-9e21-5a0b7d3c9f18")
 	if err != nil {
@@ -52,8 +53,11 @@ func TestAddLimitsRecordSize(t *testing.T) {
 	big := strings.Repeat("x", maxRecord)
 	now := stamp(time.Now())
 	q.add(protocol.Record{Kind: protocol.KindObject, Time: now, Step: "a", Columns: []string{"c"}, Rows: [][]string{{big}}, NumRows: 9})
+	q.add(protocol.Record{Kind: protocol.KindStep, Time: now, Step: "b", State: protocol.StepErrored, Error: big})
 	q.add(protocol.Record{Kind: protocol.KindLog, Time: now, Line: map[string]any{"SQL": big}})
-	if len(q.pending) != 1 || strings.Contains(string(q.pending[0]), `"ROWS":`) || !strings.Contains(string(q.pending[0]), `"NUM_ROWS":9`) {
+	q.add(protocol.Record{Kind: protocol.KindObject, Time: now, Step: "c", Columns: []string{big}})
+	if len(q.pending) != 3 || strings.Contains(string(q.pending[0]), `"ROWS":`) || !strings.Contains(string(q.pending[0]), `"NUM_ROWS":9`) ||
+		!strings.Contains(string(q.pending[1]), `"STATE":"errored"`) || !strings.Contains(string(q.pending[2]), "[cortado]") {
 		t.Fatalf("fila %q", q.pending)
 	}
 }

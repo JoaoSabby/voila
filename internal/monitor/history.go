@@ -2,6 +2,8 @@ package monitor
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -27,6 +29,10 @@ type HistoryEntry struct {
 
 // maxHistory limita a lista de processados enviada a tela.
 const maxHistory = 200
+
+// maxName limita o nome do retrato em bytes: o limite de 255 do sistema de arquivos, menos
+// ".json.tmp" e com folga.
+const maxName = 200
 
 // saveSnapshot grava o retrato em <histórico>/<RUN>/<PIPELINE>.json: o conjunto RUN e PIPELINE
 // identifica a execução, e repeti-lo substitui o retrato anterior.
@@ -56,6 +62,11 @@ func safeName(text string) string {
 	name := url.PathEscape(text)
 	if name == "." || name == ".." {
 		return strings.ReplaceAll(name, ".", "%2E")
+	}
+	if len(name) > maxName {
+		// Nome longo: o começo, para leitura, e um resumo do texto inteiro, para não colidir
+		sum := sha256.Sum256([]byte(text))
+		name = name[:maxName-17] + "~" + hex.EncodeToString(sum[:8])
 	}
 	return name
 }

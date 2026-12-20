@@ -185,9 +185,8 @@ voila_history_runs: 50
 
 As duas primeiras chaves são obrigatórias. Ao gravar um retrato, o Voilà apaga as pastas de
 execução mais antigas do histórico além das `voila_history_runs` gravadas por último; só conta
-como execução a pasta que guarda retratos. A pasta de log recebe `voila.log` e `voila.pid` e não
-pode ficar dentro da pasta do histórico. Caminhos relativos são lidos a partir da pasta do
-`voila.yaml`.
+como execução a pasta que guarda retratos. A pasta de log recebe `voila.log` e `voila.pid`.
+Caminhos relativos são lidos a partir da pasta do `voila.yaml`.
 
 Com `host` em loopback (`127.0.0.1`, `::1` ou `localhost`), a página e a API não exigem
 credencial. Fora dele, o Voilà só sobe com `voila_api_token_file`, `voila_tls_cert_file` e

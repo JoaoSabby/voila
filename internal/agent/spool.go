@@ -18,6 +18,9 @@ import (
 // maxRecord é o maior registro aceito na fila: metade do corpo, para todo registro caber num lote.
 const maxRecord = protocol.MaxBody / 2
 
+// maxText é o tamanho a que um texto longo é cortado num registro grande demais.
+const maxText = 64 << 10
+
 // spool é a fila local: cada registro é gravado em spool.jsonl, na linha do seu SEQ, antes do
 // envio; spool.ack guarda o último SEQ confirmado pelo servidor e spool.id o PLAN_ID da fila.
 type spool struct {
@@ -100,10 +103,8 @@ func (s *spool) add(r protocol.Record) error {
 	if err != nil {
 		return fmt.Errorf("gravando na fila: %w", err)
 	}
-	if len(line) > maxRecord && r.Kind == protocol.KindObject {
-		// Prévia grande demais vai só com as colunas e o total de linhas
-		r.Rows = nil
-		if line, err = json.Marshal(r); err != nil {
+	if len(line) > maxRecord {
+		if line, err = json.Marshal(shrink(r)); err != nil {
 			return fmt.Errorf("gravando na fila: %w", err)
 		}
 	}
@@ -183,4 +184,30 @@ func dropPartial(path string) error {
 		return fmt.Errorf("limpando a fila: %w", err)
 	}
 	return nil
+}
+
+// shrink encurta o que é opcional num registro grande demais, sem perder o passo nem o estado:
+// a prévia vai sem as linhas, e erro, avisos, mensagem e textos do log são cortados.
+func shrink(r protocol.Record) protocol.Record {
+	r.Rows = nil
+	r.Error, r.Warnings, r.Message = cut(r.Error), cut(r.Warnings), cut(r.Message)
+	if r.Line != nil {
+		line := make(map[string]any, len(r.Line))
+		for k, v := range r.Line {
+			if text, ok := v.(string); ok {
+				v = cut(text)
+			}
+			line[k] = v
+		}
+		r.Line = line
+	}
+	return r
+}
+
+// cut corta o texto em maxText bytes, sem partir um caractere, e marca o corte.
+func cut(text string) string {
+	if len(text) <= maxText {
+		return text
+	}
+	return strings.ToValidUTF8(text[:maxText], "") + " [cortado]"
 }
