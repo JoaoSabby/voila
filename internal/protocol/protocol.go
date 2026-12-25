@@ -275,9 +275,7 @@ func (r Record) Validate() error {
 	}
 	switch r.Kind {
 	case KindStep:
-		switch r.State {
-		case StepDispatched, StepCompleted, StepSkipped, StepCanceled, StepErrored:
-		default:
+		if !IsStepState(r.State) {
 			return fmt.Errorf("STATE de passo desconhecido: %q", r.State)
 		}
 		if r.Step == "" {
@@ -306,6 +304,11 @@ func (r Record) Validate() error {
 // Instant devolve o TIME do registro.
 func (r Record) Instant() (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, r.Time)
+}
+
+// IsStepState diz se state é um estado de passo do protocolo.
+func IsStepState(state string) bool {
+	return state == StepDispatched || IsFinal(state)
 }
 
 // IsFinal diz se o estado de um passo é final.

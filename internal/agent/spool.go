@@ -72,6 +72,12 @@ func openSpool(dir, planID string) (*spool, error) {
 // path devolve o caminho de um arquivo da fila.
 func (s *spool) path(name string) string { return filepath.Join(s.dir, name) }
 
+// isReplaced diz se um agente mais novo, de outro plano, assumiu a fila deste store.
+func (s *spool) isReplaced(planID string) bool {
+	id, err := os.ReadFile(s.path("spool.id"))
+	return err == nil && strings.TrimSpace(string(id)) != planID
+}
+
 // lines lê os registros da fila a partir do SEQ from.
 func (s *spool) lines(from int64) ([][]byte, error) {
 	file, err := os.Open(s.path("spool.jsonl"))

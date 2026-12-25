@@ -277,8 +277,10 @@ aviso.
 | Log dos workers | `-crew-log-dir` | saída de cada worker do `crew_options_local()` |
 
 Cada amostra do `autometric` traz, no campo de fase, o nome do target que o worker está
-rodando: o agente usa esse campo para ligar a CPU e a memória ao passo certo. Amostra sem fase
-é o worker ocioso. Linha do log que não é um objeto JSON é ignorada, com aviso no log do agente.
+rodando: o agente usa esse campo para ligar a CPU e a memória ao passo certo. Em um passo
+dinâmico (`pattern`), as amostras e o erro dos ramos aparecem no passo do plano. Amostra sem
+fase é o worker ocioso. Linha do log que não é um objeto JSON é ignorada, com aviso no log do
+agente.
 
 ### Atalhos da página
 

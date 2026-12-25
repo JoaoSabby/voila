@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"path/filepath"
 	"time"
 
@@ -12,7 +13,8 @@ import (
 // registros. Uma fonte com caminho vazio fica desligada.
 type reader struct {
 	store     string
-	steps     map[string]bool // passos do plano
+	steps     map[string]bool   // passos do plano
+	branches  map[string]string // passo do plano de cada ramo dinâmico
 	log       *source.Log
 	telemetry *source.Telemetry
 	crew      *source.CrewLog
@@ -52,16 +54,26 @@ func (r *reader) read(now time.Time) []protocol.Record {
 // readSteps devolve um registro para cada passo cujo estado ou metadado mudou; o passo
 // concluído em parquet leva também a prévia do retorno.
 func (r *reader) readSteps(now time.Time) []protocol.Record {
-	progress, err := source.ReadProgress(r.store)
+	progress, branches, err := source.ReadProgress(r.store)
 	if r.check("progresso", err) {
 		return nil
 	}
+	r.branches = branches
 	meta, err := source.ReadMeta(r.store)
 	r.check("metadados", err)
+	// O targets grava o erro no ramo que falhou; quem está no plano é o passo dele
+	branchError := map[string]string{}
+	for branch, step := range branches {
+		if progress[branch] == protocol.StepErrored && meta[branch].Error != "" {
+			branchError[step] = meta[branch].Error
+		}
+	}
 	stamp := now.Format(time.RFC3339Nano)
 	var out []protocol.Record
 	for step, state := range progress {
-		if !r.steps[step] {
+		// Estado fora do protocolo (linha ainda sendo gravada, estado novo do targets): o servidor
+		// recusaria o lote e o agente sairia
+		if !r.steps[step] || !protocol.IsStepState(state) {
 			continue
 		}
 		rec := protocol.Record{Kind: protocol.KindStep, Time: stamp, Step: step, State: state}
@@ -69,6 +81,10 @@ func (r *reader) readSteps(now time.Time) []protocol.Record {
 		if m, ok := meta[step]; ok && protocol.IsFinal(state) {
 			rec.Seconds, rec.Bytes, rec.Format, rec.Warnings, rec.Error = m.Seconds, m.Bytes, m.Format, m.Warnings, m.Error
 			signature += "|" + m.Time + "|" + m.Error
+		}
+		if state == protocol.StepErrored && rec.Error == "" && branchError[step] != "" {
+			rec.Error = branchError[step]
+			signature += "|ramo"
 		}
 		if r.sent[step] == signature {
 			continue
@@ -110,7 +126,8 @@ func (r *reader) readLog(now time.Time) []protocol.Record {
 	return out
 }
 
-// readTelemetry devolve as amostras novas de CPU e memória, cada uma no passo da sua fase.
+// readTelemetry devolve as amostras novas de CPU e memória, cada uma no passo da sua fase. A
+// amostra de um ramo vai para o passo dele, e a de quem não está no plano fica de fora.
 func (r *reader) readTelemetry() []protocol.Record {
 	if r.telemetry == nil {
 		return nil
@@ -125,7 +142,11 @@ func (r *reader) readTelemetry() []protocol.Record {
 		if at.Before(r.since.Truncate(time.Second)) {
 			continue
 		}
-		out = append(out, protocol.Record{Kind: protocol.KindTelemetry, Time: at.Format(time.RFC3339Nano), Step: s.Step, PID: s.PID, CPU: s.Core, RSS: s.RSS})
+		step := cmp.Or(r.branches[s.Step], s.Step)
+		if !r.steps[step] {
+			continue
+		}
+		out = append(out, protocol.Record{Kind: protocol.KindTelemetry, Time: at.Format(time.RFC3339Nano), Step: step, PID: s.PID, CPU: s.Core, RSS: s.RSS})
 	}
 	return out
 }

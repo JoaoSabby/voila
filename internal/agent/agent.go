@@ -89,6 +89,10 @@ func Run(ctx context.Context, opt Options) error {
 	tick := time.NewTicker(readEvery)
 	defer tick.Stop()
 	for {
+		if a.spool.isReplaced(plan.PlanID) {
+			slog.Info("outro agente assumiu o store; encerrando", "plano", plan.PlanID)
+			return nil
+		}
 		if err := a.cycle(ctx, time.Now()); err != nil {
 			return err
 		}
@@ -185,9 +189,9 @@ func (a *agent) findProcess() {
 		return
 	}
 	a.pid, a.created = pid, created
-	a.reader.since = a.begun.Add(-clockSlack)
-	if created > 0 {
-		a.reader.since = time.UnixMilli(created)
+	// Processo mais antigo que o agente (tar_make na própria sessão do R): vale a subida do agente
+	if at := time.UnixMilli(created); at.After(a.reader.since) {
+		a.reader.since = at
 	}
 	slog.Info("tar_make em execução", "pid", pid)
 }

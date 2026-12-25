@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,7 +69,7 @@ func pipeline(t *testing.T, url string) Options {
 // startMake simula o começo do tar_make: o processo de teste faz o papel do pipeline.
 func startMake(t *testing.T, opt Options) {
 	now := time.Now()
-	write(t, filepath.Join(opt.Store, "meta", "process"), "name|value\npid|"+strconv.Itoa(os.Getpid())+"\ncreated|"+now.Add(-time.Second).Format("2006-01-02 15:04:05")+"\n")
+	write(t, filepath.Join(opt.Store, "meta", "process"), "name|value\npid|"+strconv.Itoa(os.Getpid())+"\ncreated|"+now.Add(-time.Second).UTC().Format("2006-01-02 15:04:05")+"\n")
 	write(t, filepath.Join(opt.Store, "meta", "progress"), "name|type|parent|branches|progress\na|stem|a|0|dispatched\na|stem|a|0|completed\nb|stem|b|0|dispatched\n")
 	write(t, opt.LogFile, `{"LOG_TIME":"2000-01-01 00:00:00","BLOCK":"de outra execucao"}`+"\n"+`{"LOG_TIME":"`+now.Format("2006-01-02 15:04:05")+`","OPERATION":"A","BLOCK":"le"}`+"\n")
 	stamp := strconv.FormatInt(now.Unix(), 10)
@@ -191,4 +192,69 @@ func readPlanText(t *testing.T, text string) (protocol.Plan, []byte) {
 		t.Fatal(err)
 	}
 	return plan, body
+}
+
+// Estado desconhecido no meta/progress (linha lida pela metade ou estado novo do targets) não
+// derruba o agente: o passo espera a próxima leitura
+func TestReaderSkipsUnknownState(t *testing.T) {
+	opt := pipeline(t, "")
+	write(t, filepath.Join(opt.Store, "meta", "progress"), "name|type|parent|branches|progress\na|stem|a|0|completed\nb|stem|b|0|compl")
+	plan, _ := readPlanText(t, planText)
+	for _, r := range newReader(opt, plan, time.Now()).read(time.Now()) {
+		r.Seq = 1
+		if err := r.Validate(); err != nil {
+			t.Errorf("registro recusado pelo servidor: %v", err)
+		}
+	}
+}
+
+// Um agente novo no mesmo store encerra o anterior, que não grava mais na fila
+func TestAgentLeavesReplacedSpool(t *testing.T) {
+	opt := pipeline(t, "http://127.0.0.1:1")
+	done := make(chan error, 1)
+	go func() { done <- Run(t.Context(), opt) }()
+	time.Sleep(1200 * time.Millisecond)
+	next, err := openSpool(filepath.Join(opt.Store, "voila"), "9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("o agente anterior continuou no store")
+	}
+}
+
+// Passo dinâmico: a telemetria e o erro dos ramos vão para o passo do plano, e a amostra de quem
+// não está no plano fica de fora
+func TestReaderJoinsBranches(t *testing.T) {
+	opt := pipeline(t, "")
+	now := time.Now()
+	write(t, filepath.Join(opt.Store, "meta", "progress"), "name|type|parent|branches|progress\na|stem|a|0|completed\n"+
+		"b_1|branch|b|0|completed\nb_2|branch|b|0|errored\nb|pattern|b|2|errored\n")
+	write(t, filepath.Join(opt.Store, "meta", "meta"), "b_2|branch|h|c|d|1|*|t:1|s|10|rds|local|vector|||1.5||falhou no ramo\n")
+	line := func(second int64, step string) string {
+		return "__AUTOMETRIC__|0.1|77|w|0|" + strconv.FormatInt(now.Unix()+second, 10) + "|50|1|1048576|9|" + step + "|__AUTOMETRIC__\n"
+	}
+	write(t, filepath.Join(opt.TelemetryDir, "w1.txt"), line(1, "b_1")+line(3, "b_1")+line(3, "fora"))
+	write(t, filepath.Join(opt.TelemetryDir, "w2.txt"), line(2, "b_2"))
+	plan, _ := readPlanText(t, planText)
+	failure, samples := "", []string{}
+	for _, r := range newReader(opt, plan, now).read(now) {
+		switch {
+		case r.Kind == protocol.KindTelemetry && r.Step == "b":
+			samples = append(samples, r.Time)
+		case r.Kind == protocol.KindTelemetry:
+			t.Errorf("telemetria fora do plano: %+v", r)
+		case r.Step == "b":
+			failure = r.Error
+		}
+	}
+	if failure != "falhou no ramo" || len(samples) != 3 || !slices.IsSorted(samples) {
+		t.Fatalf("erro %q, amostras %v", failure, samples)
+	}
 }

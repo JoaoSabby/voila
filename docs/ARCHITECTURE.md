@@ -106,6 +106,7 @@ recuperar sozinho.
 | Servidor reiniciado | O agente recebe `404`, repete o plano e reenvia a fila desde o `SEQ` 1 |
 | Servidor fora do ar | O agente guarda na fila e tenta de novo, com espera crescente até 30 s |
 | Agente, rede ou máquina do pipeline caídos | Sem registros por 60 s, o pipeline aparece interrompido; volta quando os registros voltam |
+| Outro agente assume o mesmo store | O anterior percebe pelo `spool.id` e sai, sem gravar mais na fila |
 | Fonte com erro de leitura no agente | Só ela fica para a próxima leitura; as outras seguem. Avisa uma vez no log do agente |
 | Linha do log que não é um objeto JSON | O agente ignora a linha e avisa uma vez |
 | Parquet corrompido | O agente não envia a prévia; o resto segue |
