@@ -28,5 +28,10 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # A action traz o binario pronto; a versao fixa evita achado novo sem mudanca no codigo
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.14
+
       - name: Testes
         run: go vet ./... && go test -race ./...

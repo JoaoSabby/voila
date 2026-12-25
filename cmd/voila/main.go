@@ -253,7 +253,10 @@ func serve(cfg config.Config) error {
 	err = m.Run(ctx)
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	server.Shutdown(shutdown)
+	if err := server.Shutdown(shutdown); err != nil {
+		// Aba aberta mantem o SSE ate o prazo; o processo sai mesmo assim
+		slog.Info("conexões abertas no encerramento", "motivo", err)
+	}
 	if pid, ok := daemon.Running(cfg.PIDFile()); ok && pid == os.Getpid() {
 		os.Remove(cfg.PIDFile())
 	}

@@ -59,7 +59,9 @@ func NewHandler(m *monitor.Monitor, historyDir, token string) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Write(text)
+		if _, err := w.Write(text); err != nil {
+			slog.Warn("resposta", "erro", err)
+		}
 	})
 	handleAPI(mux, m)
 	return requireToken(token, mux)
