@@ -73,8 +73,9 @@ import {highlight} from "./syntax.js";
  * @property {string} STATE
  */
 /**
- * @typedef {object} WorkerLine Linha da saida de um worker; t em milissegundos
+ * @typedef {object} WorkerLine Linha da saida de um worker; t em milissegundos e time na hora local do servidor
  * @property {number} t
+ * @property {string} time
  * @property {string} stream
  * @property {string} message
  */
@@ -157,7 +158,7 @@ import {highlight} from "./syntax.js";
 const pad = (n) => String(n).padStart(2, "0");
 const clock = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600); return `${h ? h + ":" : ""}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
 const dur = (s) => s < 60 ? `${s.toFixed(1).replace(".", ",")} s` : clock(s);
-/** Hora local de um instante em milissegundos. @param {number} ms */
+/** Hora do navegador, so para o historico antigo, gravado sem a hora do servidor. @param {number} ms */
 const hms = (ms) => new Date(ms).toLocaleTimeString("pt-BR");
 const int = (n) => Number(n).toLocaleString("pt-BR");
 const dec = (v) => Number(v).toLocaleString("pt-BR", {minimumFractionDigits: 1, maximumFractionDigits: 1});
@@ -494,7 +495,7 @@ function Log(){
       <span class="op-n">${r.OPERATION}</span><span class="tx">${tx}</span><span class="rw">${r.ROWS != null ? `${int(r.ROWS)} linhas` : ""}</span><${Ic} n="chev" cls="ch"/></div>${item}`;
   });
   // Aba de um worker do crew: a saida dele, em texto livre
-  const shown = worker ? worker.map((w, k) => html`<div class="ln wk" data-k=${k}><i class="bar"></i><span class="tt">${hms(w.t)}</span><span class="tx">${w.message}</span></div>`) : lines;
+  const shown = worker ? worker.map((w, k) => html`<div class="ln wk" data-k=${k}><i class="bar"></i><span class="tt">${w.time ?? hms(w.t)}</span><span class="tx">${w.message}</span></div>`) : lines;
   const tabs = [...TABS.map(([k, t]) => [k, t, n[k]]), ...Object.keys(workers).sort().map((w) => [`w:${w}`, w, workers[w].length])];
   const onScroll = (e) => { const el = e.currentTarget; stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 4; };
   return html`<div class="log-head"><span class="t">Log</span><div class="tabs" id="tabs">${tabs.map(([k, t, count]) =>

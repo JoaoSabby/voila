@@ -301,3 +301,30 @@ func TestSnapshotKeepsLateRecords(t *testing.T) {
 		}
 	}
 }
+
+// A pagina recebe a hora ja no fuso do servidor, venha o registro em UTC ou com outro fuso
+func TestTimesFollowServerZone(t *testing.T) {
+	zone, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Local
+	time.Local = zone
+	t.Cleanup(func() { time.Local = old })
+	p := newTracked("p", plan("vendas"), nil, time.Now())
+	for _, r := range records(t, 1,
+		`{"KIND":"log","TIME":"2026-12-15T10:35:05Z","LINE":{"LOG_TIME":"2026-12-15T10:35:05Z","BLOCK":"a"}}`,
+		`{"KIND":"log","TIME":"2026-12-15T10:35:05Z","LINE":{"LOG_TIME":"2026-12-15 07:35:05","BLOCK":"b"}}`,
+		`{"KIND":"worker_log","TIME":"2026-12-15T10:35:05Z","WORKER":"w1","STREAM":"output","MESSAGE":"m"}`) {
+		p.apply(r)
+	}
+	if got := p.log[0]["LOG_TIME"]; got != "2026-12-15 07:35:05.000" {
+		t.Errorf("LOG_TIME em UTC: %v", got)
+	}
+	if got := p.log[1]["LOG_TIME"]; got != "2026-12-15 07:35:05" {
+		t.Errorf("LOG_TIME local: %v", got)
+	}
+	if got := p.workers["w1"][0].Time; got != "07:35:05" {
+		t.Errorf("worker: %v", got)
+	}
+}

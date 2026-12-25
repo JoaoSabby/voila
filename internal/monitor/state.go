@@ -69,9 +69,11 @@ type Series struct {
 	Mean   float64   `json:"mean"`
 }
 
-// WorkerLine é uma linha da saída de um worker do crew; t em milissegundos.
+// WorkerLine é uma linha da saída de um worker do crew; t em milissegundos e time na hora
+// local do servidor, para a página não depender do fuso do navegador.
 type WorkerLine struct {
 	T       int64  `json:"t"`
+	Time    string `json:"time"`
 	Stream  string `json:"stream"`
 	Message string `json:"message"`
 }
@@ -136,6 +138,12 @@ func (t *tracked) apply(r protocol.Record) bool {
 		}
 	case protocol.KindLog:
 		line := r.Line
+		// LOG_TIME com fuso vai para a hora local, como o que o logger do R grava sem fuso
+		if text, ok := line["LOG_TIME"].(string); ok {
+			if zoned, err := time.Parse(time.RFC3339Nano, text); err == nil {
+				line["LOG_TIME"] = zoned.Local().Format("2006-01-02 15:04:05.000")
+			}
+		}
 		line["_t"], line["_n"] = ms, t.logCount
 		t.logCount++
 		t.log = appendLast(t.log, line, maxLogLines)
@@ -152,7 +160,7 @@ func (t *tracked) apply(r protocol.Record) bool {
 		}
 		t.objects[r.Step] = obj
 	case protocol.KindWorkerLog:
-		t.workers[r.Worker] = appendLast(t.workers[r.Worker], WorkerLine{ms, r.Stream, r.Message}, maxLogLines)
+		t.workers[r.Worker] = appendLast(t.workers[r.Worker], WorkerLine{ms, at.Local().Format(time.TimeOnly), r.Stream, r.Message}, maxLogLines)
 	case protocol.KindEnd:
 		t.end = r.State
 	case protocol.KindAlive:

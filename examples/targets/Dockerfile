@@ -23,7 +23,7 @@ ARG VOILATARGETS_REF=main
 RUN dnf install -y oracle-epel-release-el10 \
  && dnf config-manager --enable ol10_codeready_builder \
  && dnf install -y "https://cdn.posit.co/r/rhel-10/pkgs/R-${R_VERSION}-1-1.x86_64.rpm" \
- && dnf install -y libuv glpk \
+ && dnf install -y libuv glpk tzdata \
  && dnf clean all \
  && ln -s "/opt/R/${R_VERSION}/bin/R" /usr/local/bin/R \
  && ln -s "/opt/R/${R_VERSION}/bin/Rscript" /usr/local/bin/Rscript
@@ -42,6 +42,8 @@ RUN curl -fsSL "https://github.com/JoaoSabby/voilatargets/archive/${VOILATARGETS
 
 COPY --from=voila /voila /usr/local/bin/voila
 COPY examples/targets /app
+# Fuso do teste; o R e o voila obedecem ao TZ do ambiente
+ENV TZ=America/Sao_Paulo
 ENV VOILA_URL=http://127.0.0.1:8765
 WORKDIR /app
 CMD ["bash", "/app/run_test.sh"]

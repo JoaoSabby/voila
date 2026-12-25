@@ -259,6 +259,9 @@ Um `KIND` desconhecido é ignorado e contado em `IGNORED` no `/v1/health`. Dentr
 entram campos opcionais e tipos novos; uma mudança incompatível vai para `/v2/`. Os exemplos de
 referência ficam em [`internal/protocol/testdata/v1`](internal/protocol/testdata/v1).
 
+As horas seguem o fuso do ambiente (`TZ`) em que o agente e o servidor rodam: `LOG_TIME` sem fuso
+é lido como hora local, e a página mostra a hora local do servidor, não a do navegador.
+
 O log tem uma linha por bloco. Campos comuns: `LOG_TIME`, `LOG_LEVEL`, `PHASE`, `STAGE`,
 `OPERATION` e `BLOCK`. Uma linha com `SQL` aparece na aba SQL (com `ROWS`, quando houver);
 `LOG_LEVEL` igual a `ERROR` aparece na aba de erros, com `ERROR_MESSAGE`; `WARN` aparece como

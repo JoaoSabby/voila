@@ -191,7 +191,6 @@ func TestReadObject(t *testing.T) {
 	}
 }
 
-// Instante marcado como UTC aparece na hora local, como no log; sem a marca, como gravado
 // Retorno sem linhas: o JSON traz [] e nao null, que a tela nao percorre
 func TestReadObjectEmpty(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "obj")
@@ -211,16 +210,20 @@ func TestReadObjectEmpty(t *testing.T) {
 	}
 }
 
+// Com ou sem a marca de UTC, o instante aparece na hora local: o arrow do R grava o POSIXct sem
+// fuso em UTC e sem a marca
 func TestFormatTimestamp(t *testing.T) {
+	old := time.Local
+	time.Local = time.FixedZone("-03", -3*3600)
+	t.Cleanup(func() { time.Local = old })
 	at := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
 	value := parquet.Int64Value(at.UnixMilli())
 	unit := format.TimeUnit{Value: &format.MilliSeconds{}}
 	utc := &format.LogicalType{Value: &format.TimestampType{IsAdjustedToUTC: true, Unit: unit}}
-	wall := &format.LogicalType{Value: &format.TimestampType{IsAdjustedToUTC: false, Unit: unit}}
-	if got, want := formatValue(value, utc), at.Local().Format("2006-01-02 15:04:05.000"); got != want {
-		t.Fatalf("UTC: %s, esperado %s", got, want)
-	}
-	if got := formatValue(value, wall); got != "2026-12-15 11:00:00.000" {
-		t.Fatalf("hora de parede: %s", got)
+	plain := &format.LogicalType{Value: &format.TimestampType{IsAdjustedToUTC: false, Unit: unit}}
+	for name, lt := range map[string]*format.LogicalType{"UTC": utc, "sem marca": plain} {
+		if got := formatValue(value, lt); got != "2026-12-15 08:00:00.000" {
+			t.Errorf("%s: %s", name, got)
+		}
 	}
 }
