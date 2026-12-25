@@ -145,7 +145,7 @@ func (m *Monitor) PutPlan(id string, plan protocol.Plan) error {
 		}
 		m.order = slices.Delete(m.order, 0, over)
 	}
-	if old, ok := m.plans[m.current]; ok && old.saved != "" && old.end != "" {
+	if old, ok := m.plans[m.current]; ok && old.end != "" && old.saved == old.snapshotKey(old.status(time.Now())) {
 		old.release()
 	}
 	m.current = id
@@ -218,14 +218,14 @@ func (m *Monitor) refresh(now time.Time) {
 	for id, t := range m.plans {
 		isCurrent := id == m.current
 		// Plano parado e já gravado não é remontado; se os registros voltarem, o estado muda
-		if status := t.status(now); !isCurrent && status != StatusRunning && t.saved == status {
+		if status := t.status(now); !isCurrent && status != StatusRunning && t.saved == t.snapshotKey(status) {
 			continue
 		}
 		p := t.pipeline(now)
 		if isCurrent {
 			shown = p
 		}
-		if p.Status != StatusRunning && t.saved != p.Status {
+		if p.Status != StatusRunning && t.saved != t.snapshotKey(p.Status) {
 			m.save(t, p)
 		}
 	}
@@ -254,7 +254,7 @@ func (m *Monitor) save(t *tracked, p *Pipeline) {
 		slog.Warn("retrato", "erro", err)
 		return
 	}
-	t.saved = p.Status
+	t.saved = t.snapshotKey(p.Status)
 	slog.Info("retrato gravado", "arquivo", rel, "estado", p.Status)
 	if err := pruneRuns(m.cfg.HistoryDir, m.cfg.HistoryRuns); err != nil {
 		slog.Warn("histórico", "erro", err)

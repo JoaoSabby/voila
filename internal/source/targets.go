@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Meta e a linha do meta/meta do targets de um passo que ja terminou.
@@ -24,15 +25,20 @@ type Meta struct {
 	Error    string  `json:"error,omitempty"`
 }
 
-// ReadProgress le meta/progress: a ultima linha de cada passo vale.
-func ReadProgress(store string) (map[string]string, error) {
-	out := map[string]string{}
-	err := readPiped(filepath.Join(store, "meta", "progress"), func(f []string) {
-		if len(f) >= 2 {
-			out[f[0]] = f[len(f)-1]
+// ReadProgress le meta/progress: a ultima linha de cada passo vale. branches liga cada ramo de
+// um passo dinamico (pattern do targets) ao passo dele.
+func ReadProgress(store string) (progress, branches map[string]string, err error) {
+	progress, branches = map[string]string{}, map[string]string{}
+	err = readPiped(filepath.Join(store, "meta", "progress"), func(f []string) {
+		if len(f) < 2 {
+			return
+		}
+		progress[f[0]] = f[len(f)-1]
+		if len(f) >= 5 && f[1] == "branch" {
+			branches[f[0]] = f[2]
 		}
 	})
-	return out, err
+	return progress, branches, err
 }
 
 // ReadMeta le meta/meta. O erro e a ultima coluna e pode conter "|".
@@ -64,7 +70,7 @@ func parseNumber(text string) float64 {
 }
 
 // ReadProcess le em meta/process o pid do tar_make e o instante em que o processo
-// comecou, em milissegundos (hora local); zero quando nao ha.
+// comecou, em milissegundos; zero quando nao ha. O targets grava esse instante em UTC, sem dizer o fuso.
 func ReadProcess(store string) (pid int, created int64, err error) {
 	err = readPiped(filepath.Join(store, "meta", "process"), func(f []string) {
 		if len(f) != 2 {
@@ -74,7 +80,7 @@ func ReadProcess(store string) (pid int, created int64, err error) {
 		case "pid":
 			pid, _ = strconv.Atoi(f[1])
 		case "created":
-			if t, ok := ParseLogTime(f[1]); ok {
+			if t, err := time.Parse(time.DateTime, f[1]); err == nil {
 				created = t.UnixMilli()
 			}
 		}

@@ -1,10 +1,12 @@
 package source
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -59,6 +61,8 @@ func (tm *Telemetry) Read() ([]Sample, error) {
 			}
 		}
 	}
+	// Um arquivo por worker: ramos em paralelo do mesmo passo saem intercalados no tempo
+	slices.SortStableFunc(out, func(a, b Sample) int { return cmp.Compare(a.Time, b.Time) })
 	return out, nil
 }
 

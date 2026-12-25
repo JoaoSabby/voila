@@ -274,3 +274,30 @@ func TestSafeName(t *testing.T) {
 		t.Errorf("nome longo: %d bytes, %q e %q", len(a), a, b)
 	}
 }
+
+// O retrato gravado quando o último passo termina é regravado no registro de fim, que chega
+// depois do metadado e das últimas linhas do log
+func TestSnapshotKeepsLateRecords(t *testing.T) {
+	for _, next := range []bool{false, true} {
+		history := t.TempDir()
+		m := New(config.Config{HistoryDir: history}, nil)
+		m.PutPlan(idA, plan("vendas"))
+		m.Apply(idA, records(t, 1, `{"KIND":"step","STEP":"a","STATE":"completed"}`, `{"KIND":"step","STEP":"b","STATE":"completed"}`))
+		m.refresh(time.Now())
+		m.Apply(idA, records(t, 3, `{"KIND":"step","STEP":"b","STATE":"completed","SECONDS":2.5}`,
+			`{"KIND":"log","LINE":{"BLOCK":"fim"}}`, `{"KIND":"end","STATE":"finished"}`))
+		if next {
+			// O pipeline seguinte começa antes da regravação
+			m.PutPlan(idB, plan("clientes"))
+		}
+		m.refresh(time.Now())
+		var p Pipeline
+		text, err := os.ReadFile(filepath.Join(history, "r1", "vendas.json"))
+		if err != nil || json.Unmarshal(text, &p) != nil {
+			t.Fatalf("retrato: %v", err)
+		}
+		if p.Meta["b"].Seconds != 2.5 || len(p.Log) != 1 {
+			t.Fatalf("plano seguinte %v: retrato sem os últimos registros: %+v %+v", next, p.Meta, p.Log)
+		}
+	}
+}

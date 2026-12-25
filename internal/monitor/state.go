@@ -104,7 +104,7 @@ type tracked struct {
 	samples    map[string][]sample
 	objects    map[string]Object
 	workers    map[string][]WorkerLine
-	saved      string // estado do último retrato gravado
+	saved      string // snapshotKey do último retrato gravado
 }
 
 // newTracked começa o acompanhamento de um plano recebido em now.
@@ -197,6 +197,12 @@ func (t *tracked) status(now time.Time) string {
 		return StatusInterrupted
 	}
 	return StatusRunning
+}
+
+// snapshotKey identifica o retrato de um estado final. O registro de fim entra na chave porque
+// chega depois do último passo: o retrato é regravado com o que veio no meio do caminho.
+func (t *tracked) snapshotKey(status string) string {
+	return status + "|" + t.end
 }
 
 // pipeline monta o estado do pipeline para a página e para o retrato.

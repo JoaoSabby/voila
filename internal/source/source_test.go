@@ -29,7 +29,7 @@ func TestReadTargetsStore(t *testing.T) {
 		"a|stem|h|c|d|1|*|t:1|s|1024|parquet|local|vector|||2.5||\n"+
 		"b|stem|h|c|d|1|*|t:2|s|0|qs|local|vector|||0.1||falhou | com barra\n")
 	write(t, filepath.Join(store, "meta", "process"), "name|value\npid|4242\ncreated|2026-12-15 08:29:03.755003\n")
-	progress, err := ReadProgress(store)
+	progress, _, err := ReadProgress(store)
 	if err != nil || progress["a"] != "completed" || progress["b"] != "errored" {
 		t.Fatalf("progress %v %v", progress, err)
 	}
@@ -37,9 +37,13 @@ func TestReadTargetsStore(t *testing.T) {
 	if err != nil || meta["a"].Seconds != 2.5 || meta["a"].Format != "parquet" || meta["a"].Bytes != 1024 || meta["b"].Error != "falhou | com barra" {
 		t.Fatalf("meta %+v %v", meta, err)
 	}
+	// O targets grava o instante em UTC; o fuso da maquina nao pode mudar a leitura
+	local := time.Local
+	time.Local = time.FixedZone("BRT", -3*3600)
+	defer func() { time.Local = local }()
 	pid, created, err := ReadProcess(store)
-	wantCreated, _ := ParseLogTime("2026-12-15 08:29:03")
-	if err != nil || pid != 4242 || created != wantCreated.UnixMilli()+755 {
+	wantCreated := time.Date(2026, 12, 15, 8, 29, 3, 755e6, time.UTC)
+	if err != nil || pid != 4242 || created != wantCreated.UnixMilli() {
 		t.Fatalf("pid %d criado %d %v", pid, created, err)
 	}
 	now := time.Now().UnixMilli()
@@ -50,7 +54,7 @@ func TestReadTargetsStore(t *testing.T) {
 	if IsProcessAlive(os.Getpid(), now-time.Hour.Milliseconds()) {
 		t.Fatal("pid de outro programa tomado como o do pipeline")
 	}
-	empty, err := ReadProgress(t.TempDir())
+	empty, _, err := ReadProgress(t.TempDir())
 	if err != nil || len(empty) != 0 {
 		t.Fatal("store sem meta deve ser vazio, sem erro")
 	}
