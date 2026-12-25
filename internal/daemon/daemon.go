@@ -39,8 +39,7 @@ func Start(pidFile, logFile string, args []string) (int, error) {
 	}
 	pid := cmd.Process.Pid
 	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
-		cmd.Process.Kill()
-		return 0, fmt.Errorf("gravando %s: %w", pidFile, err)
+		return 0, fmt.Errorf("gravando %s: %w", pidFile, errors.Join(err, cmd.Process.Kill()))
 	}
 	// Falha na partida (porta ocupada, pasta invalida) acontece no primeiro segundo
 	exited := make(chan error, 1)

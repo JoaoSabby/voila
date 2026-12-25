@@ -1,0 +1,12 @@
+version: "2"
+linters:
+  exclusions:
+    presets:
+      # Close e os.Remove sem conferir o erro
+      - std-error-handling
+    rules:
+      # Preparacao dos testes: a falha aparece na conferencia do proprio teste
+      - path: _test\.go
+        linters: [errcheck]
+formatters:
+  enable: [gofmt]

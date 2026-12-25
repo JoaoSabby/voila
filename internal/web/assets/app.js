@@ -158,6 +158,8 @@ import {highlight} from "./syntax.js";
 const pad = (n) => String(n).padStart(2, "0");
 const clock = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600); return `${h ? h + ":" : ""}${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
 const dur = (s) => s < 60 ? `${s.toFixed(1).replace(".", ",")} s` : clock(s);
+/** Junta os textos preenchidos, sem separador sobrando. @param {string} sep @param {...(string | undefined)} parts */
+const join = (sep, ...parts) => parts.filter(Boolean).join(sep);
 /** Hora do navegador, so para o historico antigo, gravado sem a hora do servidor. @param {number} ms */
 const hms = (ms) => new Date(ms).toLocaleTimeString("pt-BR");
 const int = (n) => Number(n).toLocaleString("pt-BR");
@@ -328,7 +330,7 @@ function Header(){
     ${conn || html`<span id="state"></span>`}<div class="svcs" id="svcs"></div><div class="overall"><div class="segs" id="segs"></div><div class="tally" id="tally"></div></div><div class="clock num" id="clock"></div>${button}`;
   const plan = v.unit.plan, [st, text] = STATUS[v.unit.status] || STATUS.running;
   const tally = /** @type {OpState[]} */ (["done", "pass", "run", "fail", "next", "wait", "skip"]).filter((s) => count(v, s));
-  return html`${brand}<div class="who"><small id="process">${plan.PROCESS}${histFile ? html` · <span class="snap">retrato · <a href="./">voltar ao vivo</a></span>` : ""}</small><b id="pipeline">${plan.PIPELINE} <span>${plan.RUN}</span></b></div>
+  return html`${brand}<div class="who"><small id="process">${plan.PROCESS}${histFile ? html`${plan.PROCESS ? " · " : ""}<span class="snap">retrato · <a href="./">voltar ao vivo</a></span>` : ""}</small><b id="pipeline">${plan.PIPELINE} <span>${plan.RUN}</span></b></div>
     <${Panel} fallback=${fallback}>${conn || html`<span id="state" title=${S?.failures ? `Falha de leitura, com o último valor mantido: ${S.failures.join(", ")}` : ""}><${Badge} s=${st} text=${text}/></span>`}<//>
     <div class="svcs" id="svcs">${(plan.SERVICES || []).map((sv) => html`<div class="svc" title=${`${sv.NAME} ${sv.VERSION}: ${sv.STATE}`}><${Ic} n=${sv.KIND}/><b>${sv.NAME}<span>${sv.VERSION}</span></b><em>${sv.STATE}</em></div>`)}</div>
     <div class="overall"><div class="segs" id="segs">${v.ops.map((o) => html`<i class=${o.s} title=${o.OPERATION}></i>`)}</div><div class="tally" id="tally">${tally.map((s) => html`<${Badge} s=${s} text=${`${count(v, s)} ${LABEL[s]}`}/>`)}</div></div>
@@ -363,7 +365,7 @@ function Now(){
       const meters = tel ? html`<div class="meters"><div class="meter cpu"><b class="num">${dec(tel.last.core / 100)}<small>núcleos</small></b><${Spark} vals=${recent.map((x) => x.core)} w=${80} h=${22}/></div>
         <div class="meter mem"><b class="num">${dec(tel.last.rss / 1024)}<small>GB</small></b><${Spark} vals=${recent.map((x) => x.rss)} w=${80} h=${22}/></div></div>` : "";
       return html`<div class="slot busy" data-step=${o.STEP}><div class="slot-top"><span class="wk">W${o.worker}</span><span class="slot-name">${o.OPERATION}</span><span class="slot-time">${clock(o.secs || 0)}</span></div>
-        <div class="crumb">${o.PHASE} › ${o.STAGE}</div><div class="doing">${doing}</div>${meters}</div>`;
+        <div class="crumb">${join(" › ", o.PHASE, o.STAGE)}</div><div class="doing">${doing}</div>${meters}</div>`;
     });
     return html`<div class="lanes"><h3><${Ic} n="lanes"/>Executando agora ${running.length > 1 ? html`<span class="par">· ${running.length} em paralelo</span>` : ""}<span class="aside">${running.length} de ${workers} workers ocupados</span></h3>
       <div class="slots" style=${`grid-template-columns:repeat(${workers}, minmax(0, 1fr))`}>${slots}</div></div><${Cores}/>`;
@@ -489,7 +491,7 @@ function Log(){
     const tx = t === "err" ? firstLine(r.ERROR_MESSAGE) : t === "sql" ? html`<code dangerouslySetInnerHTML=${raw(sql1(r.SQL))}></code>` : r.BLOCK ?? r.msg ?? "";
     const lv = t === "err" ? html`<${Badge} s="fail" text="ERRO"/>` : t === "sql" ? html`<span class="badge b-run"><${Ic} n="sql"/>SQL</span>` : r.LOG_LEVEL === "WARN" ? html`<span class="badge b-next"><${Ic} n="alert"/>AVISO</span>` : html`<span class="badge b-wait"><${Ic} n="block"/>BLOCO</span>`;
     const full = t === "err" ? html`<pre>${r.ERROR_MESSAGE}</pre>` : t === "sql" ? html`<pre dangerouslySetInnerHTML=${raw(highlight(pretty(String(r.SQL)), "sql"))}></pre>` : html`<pre dangerouslySetInnerHTML=${raw(highlight(JSON.stringify({...r, _t: undefined, _n: undefined}, null, 2), "json"))}></pre>`;
-    const item = isOpen ? html`<div class="item"><div class="item-meta"><b>${r.OPERATION}</b> ${r.PHASE} › ${r.STAGE} · ${r.LOG_TIME}${r.ROWS != null ? html` · <b>${int(r.ROWS)}</b> linhas` : ""}</div>${full}</div>` : "";
+    const item = isOpen ? html`<div class="item"><div class="item-meta"><b>${r.OPERATION}</b> ${join(" · ", join(" › ", r.PHASE, r.STAGE), r.LOG_TIME)}${r.ROWS != null ? html` · <b>${int(r.ROWS)}</b> linhas` : ""}</div>${full}</div>` : "";
     const hl = f && r.OPERATION === f.OPERATION ? " hl" : "";
     return html`<div class=${`ln ${t} ${isOpen ? "open" : ""}${hl}`} data-k=${k} data-op=${r.OPERATION} onClick=${() => { opened.value = opened.value === k ? null : k; }}><i class="bar"></i><span class="tt">${String(r.LOG_TIME ?? "").slice(11, 23)}</span>${lv}
       <span class="op-n">${r.OPERATION}</span><span class="tx">${tx}</span><span class="rw">${r.ROWS != null ? `${int(r.ROWS)} linhas` : ""}</span><${Ic} n="chev" cls="ch"/></div>${item}`;
@@ -509,7 +511,7 @@ function HistoryList(){
   if(!items.length) return html`<p class="dep">Nenhum pipeline processado ainda.</p>`;
   const st = {done: "done", error: "fail", interrupted: "alert"};
   return html`<div class="hist">${items.map((h) => html`<a href=${"?hist=" + encodeURIComponent(h.file)} data-s=${h.status}><${Ic} n=${st[h.status] || "done"}/>
-    <b>${h.process} · ${h.pipeline}</b><span>${h.run}</span><span>${clock(h.elapsed)}</span></a>`)}</div>`;
+    <b>${join(" · ", h.process, h.pipeline)}</b><span>${h.run}</span><span>${clock(h.elapsed)}</span></a>`)}</div>`;
 }
 
 // Sem pipeline: espera, com os processados para consulta
@@ -571,7 +573,7 @@ function Detail({v, o}){
       <div class="kpi cpu"><b class="num">${dec(tel.core / 100)}</b><em>CPU média, núcleos</em></div><div class="kpi"><b class="num">${int(rows)}</b><em>linhas no SQL</em></div></div>
       <div class="chart"><h4>Consumo ao longo da operação<span class="lg" style="color:var(--cpu)"><i style="background:var(--cpu)"></i>CPU, núcleos</span><span class="lg" style="color:var(--mem)"><i style="background:var(--mem)"></i>RAM</span></h4><${Chart} o=${/** @type {Op & {tel: OpTelemetry}} */ (o)}/></div>`
     : html`<div class="kpi"><em>${o.timed ? `Tempo ${dur(o.secs || 0)}; sem telemetria gravada.` : "Sem telemetria: a operação não rodou."}</em></div>`;
-  return html`<div class="dr-head"><span class="crumb">${o.PHASE} › ${o.STAGE} · alvo ${o.STEP}</span><b><${StateIcon} s=${o.s}/>${o.OPERATION} <${Badge} s=${o.s}/></b></div><div class="dr-body">
+  return html`<div class="dr-head"><span class="crumb">${join(" · ", join(" › ", o.PHASE, o.STAGE), `alvo ${o.STEP}`)}</span><b><${StateIcon} s=${o.s}/>${o.OPERATION} <${Badge} s=${o.s}/></b></div><div class="dr-body">
     ${kpis}${o.s === "fail" ? html`<div><h4>Erro</h4><div class="ret"><p>${errorText(v, o)}</p></div></div>` : ""}
     <div class="deps"><div><h4>Depende de</h4>${o.up.length ? o.up.map(dep) : html`<div class="dep">nenhuma</div>`}</div><div><h4>Libera</h4>${o.down.length ? o.down.map(dep) : html`<div class="dep">nenhuma</div>`}</div></div><${Return} o=${o}/></div>`;
 }
