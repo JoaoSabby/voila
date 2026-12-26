@@ -3,7 +3,7 @@ module github.com/JoaoSabby/voila
 go 1.26.0
 
 require (
-	github.com/parquet-go/parquet-go v0.34.0
+	github.com/parquet-go/parquet-go v0.34.1
 	gopkg.in/yaml.v3 v3.0.1
 )
 
