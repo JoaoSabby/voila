@@ -169,5 +169,6 @@ arquivo.
 
 ## 8. Verificação
 
-Todo PR passa pelo `ci.yml`: tipos da página, `go vet` e `go test -race`. Mudança na página
-também compara a tela, antes e depois, nos cenários concluído, erro, cancelado e pulado.
+Todo PR passa pelo `ci.yml`: tipos da página, `golangci-lint`, `go vet`, `go test -race` e
+`govulncheck`. Mudança na página também compara a tela, antes e depois, nos cenários concluído,
+erro, cancelado e pulado.

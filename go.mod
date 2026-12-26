@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/parquet-go/parquet-go v0.34.0
-	gopkg.in/yaml.v3 v3.0.1
+	go.yaml.in/yaml/v3 v3.0.6
 )
 
 require (

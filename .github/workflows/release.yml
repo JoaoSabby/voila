@@ -50,9 +50,11 @@ jobs:
         with:
           ref: ${{ env.REF }}
 
+      # Sempre a ultima correcao da linha 1.26; o go.mod so diz a versao minima para compilar
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: 1.26.x
+          check-latest: true
 
       - name: Testes
         run: go vet ./... && go test -race ./...

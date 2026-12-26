@@ -24,9 +24,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Sempre a ultima correcao da linha 1.26; o go.mod so diz a versao minima para compilar
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: 1.26.x
+          check-latest: true
 
       # A action traz o binario pronto; a versao fixa evita achado novo sem mudanca no codigo
       - uses: golangci/golangci-lint-action@v9
@@ -35,3 +37,7 @@ jobs:
 
       - name: Testes
         run: go vet ./... && go test -race ./...
+
+      # Falha conhecida, em biblioteca ou no proprio Go, que o codigo do Voilà chega a chamar
+      - name: Vulnerabilidades
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

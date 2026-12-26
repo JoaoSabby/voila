@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Config descreve onde o Voilà guarda o histórico e o log, quantas execuções (RUN) o histórico
